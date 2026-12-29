@@ -1,0 +1,2476 @@
+<!DOCTYPE html>
+<html lang="ja">
+<meta charset="utf-8">
+<title>三首ノ門 / Gate of Three Heads</title>
+<meta name="viewport" content="width=device-width">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+</style>
+<canvas id="c"></canvas>
+<script>
+// ============================================================
+//  1. 設定（ここの数字をいじると遊び心地が変わる）
+// ============================================================
+const START_STAGE = 0;     // 始めるステージ（0〜4 = ステージ1〜5、5 = ボス部屋）
+const PLAYER_HP = 100;
+const HEAL = PLAYER_HP / 8;   // 敵を1体倒すと回復する量（1/8）
+// ラスボスの頭
+const HEAD_BARS = 3;          // 1つの頭のHPバーの本数
+const HEAD_BAR_HP = 100;      // バー1本のHP
+const REVIVE_TIME = 9;        // こわれた頭が復活するまでの秒数
+const REVIVE_BARS = 1.5;      // 復活したときのバーの本数
+const STOP_HITS = 5;          // 復活を止めるのに必要な攻撃回数
+const GRAVITY = 1800;
+const JUMP = 700;
+const RUN = 250;
+
+// ============================================================
+//  2. 画面（高さ450のゲーム画面を、ウィンドウいっぱいに拡大する）
+// ============================================================
+const canvas = document.getElementById("c");
+const ctx = canvas.getContext("2d");
+const H = 450;       // ゲームの中の高さ（いつも450）
+let VW = 800;        // ゲームの中の横幅（画面の形で変わる）
+let scale = 1;       // 拡大率
+let camX = 0;        // カメラの位置
+let shake = 0;       // 画面のゆれ
+
+function resize() {
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.max(1, Math.round(innerWidth * dpr));
+  canvas.height = Math.max(1, Math.round(innerHeight * dpr));
+  scale = canvas.height / H;
+  VW = canvas.width / scale;
+}
+addEventListener("resize", resize);
+resize();
+
+// ============================================================
+//  3. 便利な関数
+// ============================================================
+const clamp = (n, a = 0, b = 1) => Math.max(a, Math.min(b, n));
+const mix = (a, b, n) => a + (b - a) * n;
+const rand = (a, b) => a + Math.random() * (b - a);
+const mid = o => o.x + o.w / 2;                       // 横の真ん中
+// iが同じなら、いつも同じ「でたらめな数」を返す（背景用）
+const rnd = (i, k = 0) => { const n = Math.sin(i * 127.1 + k * 311.7) * 43758.5453; return n - Math.floor(n); };
+
+function hit(a, b) {
+  return a.x < b.x + b.w && a.x + a.w > b.x &&
+         a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+// ----- 言葉（日本語がもと。英語のときだけ置きかえる）-----
+let lang = "ja";
+try { lang = localStorage.getItem("lang") || "ja"; } catch {}
+const EN = {
+  "素手": "Fists", "刀": "Katana", "銃": "Gun",
+  "左ジャブ": "Left jab", "右アッパー": "Right uppercut", "回し蹴り": "Roundhouse kick",
+  "縦切り": "Down slash", "燕返し": "Swallow cut", "回転切り": "Spinning slash",
+  "STAGE 1  街": "STAGE 1  City", "STAGE 2  草原": "STAGE 2  Grassland", "STAGE 3  洞窟": "STAGE 3  Cave",
+  "STAGE 4  山岳": "STAGE 4  Mountains", "STAGE 5  迷宮": "STAGE 5  Labyrinth", "ボス部屋": "Boss Room",
+  "　リロード中...": "  Reloading...", "　弾 ": "  Ammo ", "残り ": "Enemies ", "扉の中へ →": "Enter the gate →",
+  "やられた…": "You died", "Enterでタイトルへ": "Enter: back to title", "Enterでスタート": "Press Enter to start",
+  "M 音楽オン/オフ　F 全画面　L 言語": "M music   F fullscreen   L language",
+  "モードを選ぶ": "Choose a mode", "ストーリー": "Story", "全5ステージ": "5 stages", "部屋を作る": "Create room", "オンライン対戦": "Online versus",
+  "部屋に入る": "Join room", "番号を入力": "Type a code", "部屋の番号を入力": "Type the room code", "Enterで入る　Escで戻る": "Enter: join   Esc: back",
+  "部屋の番号": "Room code", "接続中…": "Connecting...", "この部屋は満員": "This room is full", "つながらなかった（Enterでもう一度）": "Could not connect (Enter: try again)",
+  "相手が来た！": "Your opponent is here!", "相手を待っています…  URLを送ってね": "Waiting for an opponent...  Send them the link", "相手を待っています…": "Waiting for your opponent...",
+  "ファイルを直接開いているので、このURLは送れません": "Opened as a local file: this link can't be shared",
+  "（自分）": " (you)", "自分": "YOU", "準備OK！": "Ready!", "準備中": "Not ready", "待ち": "Empty", "場所：": "Arena: ",
+  "街": "City", "草原": "Grassland", "洞窟": "Cave", "山岳": "Mountains", "円い広間": "Round hall",
+  "コピーした！": "Copied!", "上のURLを送ってね": "Send the link above", "送れません": "Not available", "C：URLをコピー": "C: copy link", "Enter：準備OK": "Enter: ready", "Escでやめる": "Esc: leave",
+  "引き分け": "Draw", "このラウンドは勝ち！": "Round won!", "このラウンドは負け…": "Round lost", "Enterでもう一回　Escでやめる": "Enter: rematch   Esc: leave",
+  "ヒュドラキマイラ": "Hydra Chimera", "復活を止めろ ": "Stop revival ", "破壊": "Down",
+  "A/D 移動　W ジャンプ　S しゃがむ　左右+スペース スライディング　J 攻撃　1/2/3 武器　R リロード　M 音楽　F 全画面":
+  "A/D move   W jump   S crouch   A/D+Space slide   J attack   1/2/3 weapon   R reload   M music   F fullscreen",
+};
+const tr = text => lang === "en" ? EN[text] ?? text : text;
+function setLang(l) {
+  lang = l;
+  document.documentElement.lang = l;
+  try { localStorage.setItem("lang", l); } catch {}
+}
+
+// ============================================================
+//  4. 技のデータ
+//  dash=踏み込み reach=刃の長さ dmg=ダメージ push=ふっとばし
+//  box=[後ろ, 前, 上, 下] 当たる範囲（体の真ん中・頭の上が0）
+// ============================================================
+const weapons = ["素手", "刀", "銃"];
+const combos = [
+  [
+    { name: "左ジャブ",   len: 0.16, dash: 40,  dmg: 7,  push: 40,  box: [0, 38, 0, 30] },
+    { name: "右アッパー", len: 0.32, dash: 130, dmg: 11, push: 60,  box: [0, 42, -25, 38] },
+    { name: "回し蹴り",   len: 0.44, dash: 50,  dmg: 60, push: 380, box: [0, 54, -12, 32] },
+  ],
+  [
+    { name: "縦切り",   len: 0.27, dash: 110, reach: 46, dmg: 15, push: 40,  box: [0, 62, -34, 40] },
+    { name: "燕返し",   len: 0.27, dash: 70,  reach: 58, dmg: 18, push: 60,  box: [0, 80, -44, 40] },
+    { name: "回転切り", len: 0.56, dash: 260, reach: 48, dmg: 30, push: 380, box: [-52, 60, -16, 40] },
+  ],
+];
+const GUN_DMG = 16;
+
+// ============================================================
+//  5. ステージのデータ
+//  ground=[x, 幅]  plat=[x, y, 幅]  enemies=[種類, x, 武器]
+// ============================================================
+const LONG = 3200;   // 画面4つ分くらい
+const stages = [
+  { name: "STAGE 1  街", theme: "city", ink: "#1b1b26", foe: "#c4162a", w: LONG,
+    ground: [[0, 1000], [1090, 1010], [2200, 1000]],
+    plat: [[420, 300, 140], [1250, 300, 160], [1500, 215, 130], [2450, 300, 150]],
+    enemies: [["grunt", 600, 0], ["grunt", 880, 0], ["grunt", 1300, 1], ["grunt", 1650, 0],
+              ["grunt", 1950, 2], ["grunt", 2400, 1], ["grunt", 2700, 0], ["grunt", 2900, 2]] },
+
+  { name: "STAGE 2  草原", theme: "grass", ink: "#1b1b26", foe: "#b0122a", w: LONG,
+    ground: [[0, 800], [900, 1200], [2200, 1000]],
+    plat: [[500, 305, 130], [1200, 300, 140], [1420, 215, 140], [2500, 300, 160]],
+    enemies: [["grunt", 560, 1], ["grunt", 720, 0], ["shield", 1100], ["grunt", 1350, 2], ["grunt", 1600, 1],
+              ["shield", 1900], ["grunt", 2350, 0], ["grunt", 2500, 2], ["shield", 2800], ["grunt", 2950, 1]] },
+
+  { name: "STAGE 3  洞窟", theme: "cave", ink: "#f2f2ff", foe: "#ff7a70", w: LONG,
+    ground: [[0, 700], [800, 800], [1710, 690], [2510, 690]],
+    plat: [[380, 300, 130], [960, 300, 140], [1180, 220, 140], [1950, 300, 150], [2700, 300, 150]],
+    enemies: [["grunt", 520, 0], ["wyvern", 700], ["grunt", 950, 1], ["shield", 1200], ["wyvern", 1400],
+              ["grunt", 1500, 2], ["shield", 1850], ["grunt", 2050, 0], ["wyvern", 2200], ["grunt", 2300, 1],
+              ["shield", 2650], ["wyvern", 2800], ["grunt", 2950, 2]] },
+
+  { name: "STAGE 4  山岳", theme: "mountain", ink: "#1b1b26", foe: "#b0122a", w: LONG,
+    ground: [[0, 750], [850, 700], [1660, 500], [2260, 940]],
+    plat: [[450, 300, 130], [1000, 300, 130], [1200, 215, 130], [1820, 300, 140]],
+    enemies: [["grunt", 550, 1], ["wyvern", 700], ["shield", 1000], ["grunt", 1200, 2], ["wyvern", 1350],
+              ["grunt", 1420, 0], ["shield", 1800], ["wyvern", 1900], ["grunt", 2000, 1],
+              ["wyvern", 2350], ["shield", 2400], ["grunt", 2480, 2], ["dragon", 2850]] },
+
+  // 5だけは敵が次々に出てくる（10体ずつ）。全部倒すと大扉が開く
+  { name: "STAGE 5  迷宮", theme: "hall", ink: "#f4efe8", foe: "#ff6f62", w: 1500,
+    ground: [[0, 1500]], plat: [[260, 300, 140], [680, 300, 140]],
+    enemies: [], waves: 10, door: 1210 },
+
+  { name: "ボス部屋", theme: "boss", ink: "#fff6ea", foe: "#ff6f62", w: 1000,
+    ground: [[0, 1000]], plat: [[90, 300, 120], [790, 300, 120]],
+    enemies: [["hydra", 590]] },
+];
+
+// ============================================================
+//  6. ゲームの状態
+// ============================================================
+// state: lang=言語選択 title=タイトル play=遊び中 clear=クリア後の自動移動 dead=やられた win=全クリ
+const game = { stage: START_STAGE, state: "lang", t: 0, fade: 1, next: null, queue: [], spawn: 0, door: 0 };
+let stage = stages[game.stage];
+let blocks = [];
+let enemies = [];
+let bullets = [];   // 自分の弾も敵の弾もここ（foe: trueが敵の弾）
+let winds = [];
+let shards = [];    // 敵を倒したときの破片
+let windTimer = 0;
+const gun = { ammo: 12, max: 12, cooldown: 0, reload: 0 };
+
+function makeFighter(x, weapon, hp) {
+  return {
+    x, y: 355, w: 30, h: 40, vx: 0, vy: 0, kb: 0, onGround: false, dir: 1, weapon, hp, maxHp: hp, flash: 0, safe: 0,
+    melee: { time: 0, len: 1, move: null, step: 0, window: 0, queued: false, hits: [] },
+    slide: { time: 0, len: 0.45, dir: 1, cooldown: 0 },
+  };
+}
+const player = makeFighter(60, 0, PLAYER_HP);
+let lastSafeX = 60;   // 穴に落ちたとき戻る場所
+
+function makeEnemy(kind, x, weapon = 0) {
+  let e;
+  if (kind === "grunt")  e = makeFighter(x, weapon, 40);
+  if (kind === "shield") e = { x, y: 320, w: 46, h: 66, hp: 110 };
+  if (kind === "wyvern") e = { x, y: 190, w: 56, h: 22, hp: 42 };
+  if (kind === "dragon") e = { x, y: 280, w: 140, h: 100, hp: 480 };
+  if (kind === "hydra")  e = { x, y: 250, w: 220, h: 150, hp: 1,
+    // state: alive=生きている broken=こわれて復活中 sealed=完全に破壊
+    heads: [0, 1, 2].map(i => ({ i, hp: HEAD_BARS * HEAD_BAR_HP, state: "alive", revive: 0, hits: 0, flash: 0 })) };
+  return Object.assign({ vx: 0, vy: 0, kb: 0, onGround: false, flash: 0 }, e, {
+    kind, maxHp: e.hp, dir: -1, stun: 0, wind: 0, act: "", actT: 0, wait: rand(0.6, 1.6), turn: 0, born: 0.4, seed: Math.random() * 9,
+  });
+}
+
+function loadStage(i) {
+  game.stage = i;
+  stage = typeof i === "object" ? i : stages[i];         // 対戦では場所のデータを直接もらう
+  game.state = "play";
+  game.t = 0;
+  game.door = 0;
+  game.spawn = 1;
+  blocks = stage.ground.map(([x, w]) => ({ x, y: 400, w, h: 200, ground: true }))
+    .concat(stage.plat.map(([x, y, w]) => ({ x, y, w, h: 18 })));
+  // 最後の床は画面の外まで伸ばす（クリア後に走り抜けるため）
+  const end = blocks[stage.ground.length - 1];
+  end.w += 600;
+  enemies = stage.enemies.map(a => makeEnemy(...a));
+  game.queue = [];
+  for (let n = 0; n < (stage.waves || 0); n++) {
+    game.queue.push(["grunt", n % 3], ["shield"], ["wyvern"]);
+  }
+  bullets = []; winds = []; shards = [];
+  Object.assign(player, { x: 60, y: 350, h: 40, vx: 0, vy: 0, kb: 0, dir: 1, hp: PLAYER_HP, flash: 0, safe: 1 });
+  lastSafeX = 60;
+  stopMelee();
+  player.slide.time = 0;
+  gun.ammo = gun.max; gun.reload = 0;
+  camX = 0;
+}
+
+// 暗くしてから次へ（iはステージの番号か "title"）
+function goTo(i) { if (game.next === null) game.next = i; }
+
+// ============================================================
+//  7. キー入力
+// ============================================================
+const keys = {};
+const left  = () => keys.ArrowLeft || keys.KeyA;
+const right = () => keys.ArrowRight || keys.KeyD;
+
+addEventListener("blur", () => { for (const k in keys) keys[k] = false; });
+addEventListener("keyup", e => keys[e.code] = false);
+addEventListener("keydown", e => {
+  if (e.metaKey || e.ctrlKey) return;                       // Cmd+Rなどはそのまま
+  if (e.code === "Space" || e.code.startsWith("Arrow")) e.preventDefault();
+  if (e.repeat) return;
+  keys[e.code] = true;
+
+  if (e.code === "KeyF" && game.state !== "join") {                                  // F：全画面
+    if (document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen?.().catch(() => {});
+  }
+  startMusic();
+  if (e.code === "KeyM" && game.state !== "join") toggleMusic();                     // M：音楽オン/オフ
+  const ok = e.code === "Enter" || e.code === "Space" || e.code === "KeyJ";
+  if (game.state === "lang") {
+    if (left()) setLang("ja");
+    if (right()) setLang("en");
+    if (ok) { game.state = "title"; game.t = 0; }
+    return;
+  }
+  if (game.state === "title") {
+    if (e.code === "KeyL") game.state = "lang";
+    if (ok) { game.state = "menu"; game.t = 0; }
+    return;
+  }
+  if (["menu", "join", "lobby"].includes(game.state)) { onlineKey(e); return; }
+  if (game.state === "pvp" && (e.code === "Escape" || e.code === "Enter")) { onlineKey(e); return; }
+  if (game.state === "win" && game.t > 1 && e.code === "Enter") goTo("title");
+  if (!canAct()) return;
+
+  if (e.code === "KeyK") setWeapon((player.weapon + 1) % 3);
+  if (e.code === "Digit1") setWeapon(0);
+  if (e.code === "Digit2") setWeapon(1);
+  if (e.code === "Digit3") setWeapon(2);
+  if (e.code === "KeyR") startReload();
+  if (e.code === "KeyJ" && player.weapon !== 2 && player.slide.time <= 0) {
+    if (player.melee.time > 0) player.melee.queued = true;  // 技の途中なら予約
+    else startMelee();
+  }
+  // 左右 + スペースでスライディング
+  const moveKey = ["Space", "KeyA", "KeyD", "ArrowLeft", "ArrowRight"].includes(e.code);
+  if (moveKey && keys.Space && (left() || right()) && player.onGround && player.slide.cooldown <= 0) startSlide();
+});
+
+// 言語とタイトルはクリックでも選べる
+addEventListener("pointerdown", e => {
+  startMusic();
+  const p = { x: e.clientX * canvas.width / innerWidth / scale, y: e.clientY * canvas.height / innerHeight / scale, w: 1, h: 1 };
+  if (game.state === "lang") {
+    for (const i of [0, 1]) if (hit(p, langCard(i))) { setLang(["ja", "en"][i]); game.state = "title"; game.t = 0; }
+  } else if (game.state === "title") { game.state = "menu"; game.t = 0; }
+  else if (game.state === "menu") { for (const i of [0, 1, 2]) if (hit(p, menuCard(i))) chooseMenu(menuPick = i); }
+  else if (game.state === "lobby") {
+    if (hit(p, button(0))) copyURL();
+    if (hit(p, button(1))) pressReady();
+  }
+  else if (game.state === "win" && game.t > 1) goTo("title");
+});
+
+// ============================================================
+//  8. 自分の動き
+// ============================================================
+function startMelee() {
+  const m = player.melee;
+  m.move = combos[player.weapon][m.step];
+  m.len = m.move.len;
+  m.time = m.len;
+  mine.moveId++;     // 対戦相手に「新しい技を出した」と伝える用
+  m.step = 0;        // 当たったときだけ次の段に進む（playerAttackの中）
+  m.hits = [];
+}
+function stopMelee() {
+  Object.assign(player.melee, { time: 0, step: 0, window: 0, queued: false });
+}
+function setWeapon(w) { player.weapon = w; stopMelee(); }
+
+function startSlide() {
+  const s = player.slide;
+  s.time = s.len;
+  s.cooldown = s.len + 0.25;
+  s.dir = right() ? 1 : -1;
+  keys.Space = false;   // このスペースはジャンプに使わない
+  stopMelee();
+}
+
+function startReload() {
+  if (player.weapon === 2 && gun.reload <= 0 && gun.ammo < gun.max) gun.reload = 1.2;
+}
+
+// 床や壁にぶつかりながら動く（自分も敵も同じ）
+function moveBody(f, dt, solids = blocks) {
+  const v = f.vx + f.kb;
+  f.kb *= Math.pow(0.002, dt);                 // ふっとびはすぐ弱まる
+  f.x += v * dt;
+  for (const b of solids) {
+    if (v !== 0 && hit(f, b)) f.x = v > 0 ? b.x - f.w : b.x + b.w;
+  }
+  f.vy += GRAVITY * dt;
+  f.y += f.vy * dt;
+  f.onGround = false;
+  for (const b of solids) {
+    if (hit(f, b)) {
+      if (f.vy > 0) { f.y = b.y - f.h; f.onGround = true; }
+      else f.y = b.y + b.h;
+      f.vy = 0;
+    }
+  }
+}
+// その場所に床があるか
+const groundAt = x => blocks.some(b => b.ground && x > b.x && x < b.x + b.w);
+
+function updatePlayer(dt) {
+  const p = player, s = p.slide, m = p.melee;
+  const auto = game.state === "clear";                  // クリア後は自動で右へ
+  const lock = game.state === "pvp" && !canAct();       // 対戦：カウントダウン中やひるみ中は動けない
+  const goL = !auto && !lock && left();
+  const goR = auto ? game.t > 1.1 : !lock && right();
+  p.flash -= dt;
+  p.safe -= dt;
+
+  s.cooldown -= dt;
+  s.time -= dt;
+  if (!p.onGround) s.time = 0;
+
+  // しゃがみ
+  const crouch = !auto && !lock && (keys.KeyS || keys.ArrowDown || s.time > 0) && p.onGround;
+  if (crouch && p.h === 40) { p.h = 24; p.y += 16; }
+  else if (!crouch && p.h === 24) {
+    const stand = { x: p.x, y: p.y - 16, w: p.w, h: 40 };
+    if (!blocks.some(b => hit(stand, b))) { p.y -= 16; p.h = 40; }
+  }
+
+  // 横の動き
+  p.vx = 0;
+  if (goL) p.vx = -RUN;
+  if (goR) p.vx = auto ? 380 : RUN;
+  if (p.h === 24) p.vx *= 0.4;
+  if (s.time > 0) p.vx = s.dir * (200 + 350 * s.time / s.len);
+  if (m.time > 0 && Math.abs(p.vx) < m.move.dash) p.vx = p.dir * m.move.dash;   // 技の踏み込み
+  if (p.vx !== 0) p.dir = p.vx > 0 ? 1 : -1;
+
+  // ジャンプ
+  let jump = keys.KeyW || keys.ArrowUp || (keys.Space && !left() && !right());
+  if (lock) jump = false;
+  if (auto) jump = goR && !groundAt(p.x + 60);          // 自動のときは穴の手前で跳ぶ
+  if (jump && p.onGround) p.vy = -JUMP;
+
+  moveBody(p, dt, auto ? blocks.filter(b => b.ground) : blocks);
+  if (!auto) p.x = clamp(p.x, 0, stage.w - p.w);
+  if (p.onGround && groundAt(p.x - 20) && groundAt(p.x + 50)) lastSafeX = p.x;
+
+  // 穴に落ちた
+  if (p.y > 520) {
+    if (auto) goTo(game.stage + 1);
+    else {
+      p.safe = 0;
+      hurtPlayer(20, 0);
+      Object.assign(p, { x: lastSafeX, y: 330, vy: 0, kb: 0 });
+      p.safe = 1.2;
+    }
+  }
+
+  // 技のタイマー
+  m.time -= dt;
+  m.window -= dt;
+  if (m.window <= 0) m.step = 0;
+  if (m.time <= 0 && m.queued) { m.queued = false; startMelee(); }
+  if (m.time > 0) playerAttack();
+  updateGun(dt);
+}
+
+function attackBox(f) {
+  const [back, front, top, bottom] = f.melee.move.box;
+  const c = mid(f);
+  return { x: f.dir > 0 ? c + back : c - front, y: f.y + top, w: front - back, h: bottom - top };
+}
+
+function playerAttack() {
+  const m = player.melee;
+  if (1 - m.time / m.len < 0.25) return;                // 振り始めは当たらない
+  const box = attackBox(player);
+  if (game.state === "pvp") {                           // 対戦相手に当たったか
+    if (!rivalOpen() || m.hits.includes(rival) || !hit(box, rival)) return;
+    m.hits.push(rival);
+    const n = combos[player.weapon].indexOf(m.move);
+    m.step = (n + 1) % 3;
+    m.window = m.time + 0.45;
+    rivalHit(player.weapon, n, Math.sign(mid(rival) - mid(player)) || player.dir);
+    return;
+  }
+  for (const e of [...enemies]) {
+    for (const b of hurtBoxes(e)) {
+      const target = b.head || e;                       // ヒュドラは頭ごとに数える
+      if (m.hits.includes(target) || !hit(box, b)) continue;
+      m.hits.push(target);                              // 同じ技は1体に1回だけ
+      const n = combos[player.weapon].indexOf(m.move);
+      m.step = (n + 1) % 3;                             // 当たったから次の技へ！
+      m.window = m.time + 0.45;
+      const type = n === 2 ? "finish" : "melee";
+      if (m.move.dmg >= 50) { shake = 9; spark(b.x + b.w / 2, player.y + 10, "#ffd34a", 14); }   // 大ダメージの演出
+      if (e.kind === "hydra") damageHead(e, b, m.move.dmg, type);
+      else damageEnemy(e, m.move.dmg, Math.sign(mid(e) - mid(player)) || player.dir, m.move.push, type);
+    }
+  }
+}
+
+function updateGun(dt) {
+  gun.cooldown -= dt;
+  if (gun.reload > 0) {
+    gun.reload -= dt;
+    if (gun.reload <= 0) gun.ammo = gun.max;
+  } else if (player.weapon === 2 && keys.KeyJ && gun.cooldown <= 0 && canAct()) {
+    if (gun.ammo > 0) {
+      gun.ammo--;
+      gun.cooldown = 0.25;
+      bullets.push({ x: mid(player) - 5 + 20 * player.dir, y: player.y + 10, w: 10, h: 4, vx: 700 * player.dir, vy: 0, life: 0.9, dmg: GUN_DMG, kind: "bullet" });
+      const b = bullets.at(-1);
+      mine.shots = [...mine.shots, [++mine.id, Math.round(b.x), Math.round(b.y), player.dir]].slice(-5);   // 対戦相手にも見せる
+    } else startReload();
+  }
+}
+
+function hurtPlayer(dmg, dir) {
+  if (game.state !== "play" || player.safe > 0 || player.slide.time > 0) return;   // スライディング中は無敵
+  player.hp -= dmg;
+  sfx("hurt", 0.8);
+  player.flash = 0.2;
+  player.safe = 0.8;                                    // 0.8秒は無敵
+  player.kb = dir * 260;
+  shake = 6;
+  if (player.hp <= 0) { player.hp = 0; game.state = "dead"; game.t = 0; burst(player, stage.ink, 24); }
+}
+
+// ============================================================
+//  9. 敵の動き
+// ============================================================
+// 当たる場所（ヒュドラだけは頭ごと。体は固くて効かない）
+function hurtBoxes(e) {
+  if (e.kind !== "hydra") return [e];
+  const list = [];
+  hydraHeads(e).forEach((p, i) => {
+    const head = e.heads[i];
+    if (head.state === "alive") list.push({ x: p.x - 28, y: p.y - 22, w: 56, h: 44, head });
+    if (head.state === "broken") list.push({ x: p.x - 22, y: p.y - 24, w: 44, h: 48, head });
+  });
+  return [...list, { x: e.x + 40, y: e.y + 50, w: e.w - 80, h: e.h - 50 }];
+}
+
+// ヒュドラの頭への攻撃
+function damageHead(e, box, dmg, type) {
+  const h = box.head, x = box.x + box.w / 2, y = box.y + box.h / 2;
+  if (!h) { spark(mid(player) + player.dir * 40, player.y + 15, "#ffe9a0", 4); sfx("clang", 0.35); return; }   // 体は効かない
+  hitSound(type);
+  h.flash = 0.12;
+  spark(x, y, "#fff", 6);
+  if (h.state === "alive") {
+    h.hp -= dmg;
+    if (h.hp > 0) return;
+    h.hp = 0;                                           // 頭をこわした！→ 復活が始まる
+    h.state = "broken";
+    h.revive = REVIVE_TIME;
+    h.hits = 0;
+    sfx("crush", 1);
+    burst(box, HEAD_COLORS[h.i], 34);
+    shake = 12;
+    e.act = ""; e.wind = 0; e.actT = 0; e.wait = 1.2;
+  } else if (h.state === "broken" && ++h.hits >= STOP_HITS) {
+    h.state = "sealed";                                 // 5回当てたので、もう復活しない
+    sfx("crush", 1);
+    burst(box, "#fff", 30);
+    shake = 10;
+    if (e.heads.every(o => o.state === "sealed")) killEnemy(e);
+  }
+}
+
+// 武器と技に合う効果音
+function hitSound(type) {
+  if (type === "bullet") sfx("bullet");
+  else if (player.weapon === 1) sfx(type === "finish" ? "bigslash" : "slash");
+  else sfx(type === "finish" ? "bigkick" : "punch", type === "finish" ? 1 : 0.8);
+}
+
+function damageEnemy(e, dmg, dir, push, type) {
+  const big = e.kind === "dragon" || e.kind === "hydra";
+  // 盾持ち：正面からの攻撃は盾で防ぐ
+  if (e.kind === "shield" && e.stun <= 0 && e.act !== "bash" && dir === -e.dir) {
+    spark(e.dir > 0 ? e.x + e.w + 8 : e.x - 8, e.y + 28, "#ffe9a0", 6);
+    sfx("clang", type === "bullet" ? 0.35 : 0.6);
+    if (type === "finish") { e.stun = 1.6; e.wind = 0; dmg *= 0.6; shake = 5; }   // 3段目は盾をくずす！
+    else if (type === "bullet") return;                                          // 弾は効かない
+    else { e.hp = Math.max(1, e.hp - dmg * 0.15); return; }
+  }
+  hitSound(type);
+  e.hp -= dmg;
+  e.flash = 0.12;
+  spark(mid(e), e.y + Math.min(e.h / 2, 40), "#fff", 5);
+  if (!big) {
+    e.kb = dir * push;
+    e.wind = 0;
+    if (e.melee) e.melee.time = 0;
+    if (e.act !== "bash") e.act = "";
+    e.stun = Math.max(e.stun, type === "finish" ? 0.6 : 0.35);
+  }
+  if (e.hp <= 0) killEnemy(e);
+}
+
+function killEnemy(e) {
+  enemies = enemies.filter(o => o !== e);
+  player.hp = Math.min(PLAYER_HP, player.hp + HEAL);    // 倒すと少し回復
+  const big = e.kind === "dragon" || e.kind === "hydra";
+  burst(e, "#8fe3ff", big ? 90 : 18);
+  shake = big ? 16 : 4;
+  if (e.kind === "hydra") { bullets = []; game.state = "win"; game.t = 0; }
+}
+
+function shoot(x, y, vx, vy, more = {}) {
+  bullets.push({ x: x - 6, y: y - 6, w: 12, h: 12, vx, vy, life: 3, dmg: 10, kind: "fire", color: "#ff8a2a", foe: true, ...more });
+}
+// (x, y)から自分をねらって撃つ
+function aimShot(x, y, speed, turn = 0, more) {
+  const a = Math.atan2(player.y + 18 - y, mid(player) - x) + turn;
+  shoot(x, y, Math.cos(a) * speed, Math.sin(a) * speed, more);
+}
+
+function updateEnemies(dt) {
+  for (const e of [...enemies]) {
+    e.flash -= dt;
+    e.born -= dt;
+    e.wait -= dt;
+    e.stun -= dt;
+    const dx = mid(player) - mid(e);
+    const near = Math.abs(dx);
+    if (e.born > 0) continue;
+    ({ grunt: updateGrunt, shield: updateShield, wyvern: updateWyvern, dragon: updateDragon, hydra: updateHydra })[e.kind](e, dt, dx, near);
+    e.x = clamp(e.x, 0, stage.w - e.w);
+    if (e.y > 560) killEnemy(e);                        // 穴に落ちた敵は消える
+  }
+}
+
+// 歩く。穴の手前では止まる
+function walk(e, speed, dir) {
+  const ahead = dir > 0 ? e.x + e.w + 12 : e.x - 12;
+  e.vx = groundAt(ahead) ? speed * dir : 0;
+}
+
+// --- 雑魚：自分と同じ体で、素手・刀・銃を使う ---
+function updateGrunt(e, dt, dx, near) {
+  const m = e.melee;
+  e.vx = 0;
+  if (e.stun > 0) { m.time = 0; }
+  else if (m.time > 0) {                                // 技を出している
+    m.time -= dt;
+    e.vx = groundAt(mid(e) + e.dir * 30) ? e.dir * m.move.dash * 0.6 : 0;
+    if (1 - m.time / m.len > 0.35 && !m.hits.length && hit(attackBox(e), player)) {
+      m.hits.push(player);
+      hurtPlayer(e.weapon === 1 ? 10 : 7, e.dir);
+    }
+  } else if (e.wind > 0) {                              // 構え中（！が出ている）
+    e.wind -= dt;
+    if (e.wind <= 0) {
+      if (e.weapon === 2) shoot(mid(e) + e.dir * 28, e.y + 12, e.dir * 330, 0, { w: 10, h: 4, y: e.y + 10, dmg: 8, kind: "bullet", color: stage.foe });
+      else {
+        m.move = combos[e.weapon][Math.floor(Math.random() * 3)];
+        m.len = m.time = m.move.len * 1.3;              // 自分より少し遅い
+        m.hits = [];
+      }
+      e.wait = rand(1, 2);
+    }
+  } else if (near < 480) {
+    e.dir = dx > 0 ? 1 : -1;
+    const range = [36, 58, 300][e.weapon];
+    if (near > range) walk(e, 100, e.dir);
+    else if (e.wait <= 0 && Math.abs(player.y - e.y) < 70) e.wind = 0.45;
+  }
+  moveBody(e, dt);
+}
+
+// --- 盾持ち：正面は固い。振り向くのが遅い ---
+function updateShield(e, dt, dx, near) {
+  e.vx = 0;
+  if (e.stun > 0) e.act = "";
+  else if (e.act === "bash") {                          // 盾で体当たり
+    e.actT -= dt;
+    walk(e, 280, e.dir);
+    if (hit({ x: e.x - 12, y: e.y, w: e.w + 24, h: e.h }, player)) hurtPlayer(14, e.dir);
+    if (e.actT <= 0) { e.act = ""; e.wait = rand(1.2, 2); }
+  } else if (e.wind > 0) {
+    e.wind -= dt;
+    if (e.wind <= 0) { e.act = "bash"; e.actT = 0.4; }
+  } else if (near < 480) {
+    const want = dx > 0 ? 1 : -1;
+    e.turn = want === e.dir ? 0 : e.turn + dt;
+    if (e.turn > 0.6) { e.dir = want; e.turn = 0; }     // 0.6秒かけて振り向く
+    if (near > 60) walk(e, 60, e.dir);
+    if (near < 110 && want === e.dir && e.wait <= 0 && Math.abs(player.y - e.y) < 90) e.wind = 0.55;
+  }
+  moveBody(e, dt);
+}
+
+// --- ワイバーン：上を飛んで、急降下してくる ---
+function updateWyvern(e, dt, dx, near) {
+  const now = game.t + e.seed;
+  if (e.stun > 0) { e.y += 40 * dt; e.x += e.kb * dt; e.kb *= Math.pow(0.002, dt); e.act = ""; }
+  else if (e.act === "dive") {
+    e.actT -= dt;
+    e.x += e.vx * dt;
+    e.y = Math.min(e.y + e.vy * dt, 372);
+    if (hit(e, player)) hurtPlayer(10, Math.sign(e.vx));
+    if (e.actT <= 0) { e.act = ""; e.wait = rand(1.4, 2.6); }
+  } else if (e.wind > 0) {
+    e.wind -= dt;
+    e.y -= 25 * dt;                                     // 少し上がってから…
+    if (e.wind <= 0) {
+      const a = Math.atan2(player.y + 10 - e.y, dx);
+      e.vx = Math.cos(a) * 340; e.vy = Math.sin(a) * 340;
+      e.act = "dive"; e.actT = 0.75;
+    }
+  } else if (near < 560) {
+    e.dir = dx > 0 ? 1 : -1;
+    const side = e.seed > 4.5 ? 1 : -1;
+    e.x += clamp(player.x + side * 130 - e.x, -110, 110) * dt * 1.4;
+    e.y += (205 + Math.sin(now * 3) * 18 - e.y) * dt * 2.5;
+    if (e.wait <= 0 && near < 300) e.wind = 0.45;
+  } else e.y += (190 + Math.sin(now * 3) * 15 - e.y) * dt * 2;
+}
+
+// --- 中ボス：ドラゴン ---
+function updateDragon(e, dt, dx, near) {
+  e.vx = 0;
+  const mouth = { x: mid(e) + e.dir * 98, y: e.y + 14 };
+  if (e.wind > 0) {
+    e.wind -= dt;
+    if (e.wind <= 0) e.actT = { breath: 1, balls: 0.9, charge: 1 }[e.act];
+  } else if (e.actT > 0) {
+    const before = e.actT;
+    e.actT -= dt;
+    const every = n => Math.floor(before / n) !== Math.floor(e.actT / n);   // n秒ごとにtrue
+    if (e.act === "breath" && every(0.05))
+      shoot(mouth.x, mouth.y, e.dir * rand(260, 340), rand(60, 190), { life: 0.75, dmg: 12, w: 18, h: 18 });
+    if (e.act === "balls" && every(0.3)) aimShot(mouth.x, mouth.y, 300, 0, { w: 22, h: 22, dmg: 12 });
+    if (e.act === "charge") {
+      walk(e, 360, e.dir);
+      if (hit(e, player)) hurtPlayer(18, e.dir);
+    }
+    if (e.actT <= 0) { e.act = ""; e.wait = rand(0.8, 1.5); }
+  } else if (near < 620) {
+    e.dir = dx > 0 ? 1 : -1;
+    if (near > 170) walk(e, 65, e.dir);
+    if (e.wait <= 0) {
+      e.act = near < 230 ? (Math.random() < 0.6 ? "breath" : "charge") : (Math.random() < 0.6 ? "balls" : "charge");
+      e.wind = 0.7;
+    }
+  }
+  moveBody(e, dt, blocks.filter(b => b.ground));       // 大きいので足場はすり抜ける
+}
+
+// --- ラスボス：三つ首のヒュドラキマイラ ---
+const HEAD_COLORS = ["#ff7a2a", "#6fd3ff", "#9be34a"];   // 炎・氷・毒
+function hydraHeads(e) {
+  return [0, 1, 2].map(i => {
+    if (e.heads[i].state !== "alive")                   // こわれた頭は、首の根元が残る
+      return { x: mid(e) + e.dir * [52, 92, 126][i], y: e.y + [66, 74, 88][i] };
+    let x = mid(e) + e.dir * [70, 122, 142][i] + Math.sin(game.t * 1.6 + i * 2) * 8;
+    let y = e.y + [-62, 2, 66][i] + Math.cos(game.t * 2 + i) * 7;
+    if (e.act === "bite" && e.head === i && e.wind <= 0) {
+      const n = Math.sin(clamp(1 - e.actT / 0.5) * Math.PI);   // 伸びて戻る
+      x = mix(x, e.tx, n); y = mix(y, e.ty, n);
+    }
+    return { x, y };
+  });
+}
+
+function updateHydra(e, dt, dx, near) {
+  e.vx = 0;
+  const angry = e.heads.some(h => h.state === "sealed");   // 頭を1つ失うと怒る
+  const alive = e.heads.filter(h => h.state === "alive").map(h => h.i);
+  for (const h of e.heads) {                            // こわれた頭の復活
+    h.flash -= dt;
+    if (h.state !== "broken") continue;
+    h.revive -= dt;
+    if (h.revive <= 0) { h.state = "alive"; h.hp = REVIVE_BARS * HEAD_BAR_HP; shake = 8; }
+  }
+  const speed = angry ? 0.7 : 1;
+  const heads = hydraHeads(e);
+
+  if (e.wind > 0) {
+    e.wind -= dt;
+    if (e.wind <= 0) {
+      e.actT = { bite: 0.5, breath: 1.5, stomp: 3, rain: 2.4 }[e.act];
+      if (e.act === "stomp") e.vy = -760;
+    }
+  } else if (e.actT > 0) {
+    const before = e.actT;
+    e.actT -= dt;
+    const every = n => Math.floor(before / n) !== Math.floor(e.actT / n);
+
+    if (e.act === "bite") {                             // 1つの頭がかみつく
+      const p = heads[e.head];
+      if (hit({ x: p.x - 22, y: p.y - 16, w: 44, h: 32 }, player)) hurtPlayer(16, e.dir);
+      if (e.actT <= 0 && --e.bites > 0) aimBite(e, 0.3 * speed);   // 続けてかみつく
+    }
+    if (e.act === "breath" && alive.length && every(0.25)) {            // 残っている頭が順番に弾をはく
+      const i = alive[Math.floor(Math.max(0, e.actT) / 0.25) % alive.length];
+      aimShot(heads[i].x, heads[i].y, 280, angry ? rand(-0.25, 0.25) : 0, { w: 20, h: 20, color: HEAD_COLORS[i], dmg: 12 });
+    }
+    if (e.act === "stomp" && e.actT < 2.8 && e.onGround) {   // 着地で衝撃波
+      for (const d of [-1, 1]) shoot(mid(e) + d * 90, 385, d * 300, 0, { w: 26, h: 30, y: 370, kind: "wave", color: "#ffd27a", dmg: 14, life: 4 });
+      if (near < 130) hurtPlayer(18, Math.sign(dx));
+      shake = 14;
+      e.actT = 0;
+    }
+    if (e.act === "rain" && every(0.16))                // 上から炎が降る
+      shoot(clamp(mid(player) + rand(-260, 260), 20, stage.w - 20), -20, 0, 330, { w: 18, h: 26, dmg: 12, mark: true });
+
+    if (e.actT <= 0 && e.wind <= 0) { e.act = ""; e.wait = rand(0.7, 1.3) * speed; }
+  } else {
+    if (near > 60) e.dir = dx > 0 ? 1 : -1;
+    if (near > 190) walk(e, angry ? 85 : 55, e.dir);
+    if (e.wait <= 0 && game.t > 2.5) {
+      const list = near < 280 ? ["bite", "bite", "stomp"] : ["breath", "breath", "stomp"];
+      if (angry) list.push("rain", "rain");
+      if (!alive.length) list.splice(0, 9, "stomp");    // 頭がないときは踏みつけだけ
+      e.act = list[Math.floor(Math.random() * list.length)];
+      e.wind = 0.7 * speed;
+      if (e.act === "bite") { e.bites = angry ? 4 : 3; aimBite(e, 0.6 * speed); }
+    }
+  }
+  moveBody(e, dt, blocks.filter(b => b.ground));       // 大きいので足場はすり抜ける
+}
+function aimBite(e, wind) {
+  e.act = "bite";
+  const alive = e.heads.filter(h => h.state === "alive");
+  e.head = alive[Math.floor(Math.random() * alive.length)].i;
+  e.wind = wind;
+  e.tx = mid(player);
+  e.ty = player.y + 16;
+}
+
+// ============================================================
+//  10. 弾・風・破片
+// ============================================================
+function updateBullets(dt) {
+  for (const b of bullets) {
+    b.x += b.vx * dt;
+    b.y += b.vy * dt;
+    b.life -= dt;
+    if (b.kind !== "wave" && blocks.some(k => hit(b, k))) { b.life = 0; spark(b.x + b.w / 2, b.y + b.h / 2, b.color || "#fff", 4); }
+    if (b.life <= 0) continue;
+    if (game.state === "pvp") {                         // 対戦：当たったかは撃った側が決める
+      if (b.foe) { if (hit(b, player) && player.slide.time <= 0) b.life = 0; }
+      else if (rivalOpen() && hit(b, rival)) { b.life = 0; rivalHit(2, 0, Math.sign(b.vx)); }
+      continue;
+    }
+    if (b.foe) {
+      if (hit(b, player) && player.slide.time <= 0) {
+        if (player.safe <= 0 && b.kind !== "wave") b.life = 0;
+        hurtPlayer(b.dmg, Math.sign(b.vx));
+      }
+    } else {
+      for (const e of enemies) {
+        const box = hurtBoxes(e).find(k => hit(b, k));
+        if (!box) continue;
+        b.life = 0;
+        if (e.kind === "hydra") damageHead(e, box, b.dmg, "bullet");
+        else damageEnemy(e, b.dmg, Math.sign(b.vx), 50, "bullet");
+        break;
+      }
+    }
+  }
+  bullets = bullets.filter(b => b.life > 0);
+}
+
+function updateWind(dt) {
+  windTimer -= dt;
+  if (Math.abs(player.vx) > 200 && player.onGround && windTimer <= 0) {
+    windTimer = 0.04;
+    winds.push({ x: mid(player) - 12 * player.dir, y: player.y + Math.random() * player.h, len: rand(15, 35), dir: player.dir, life: 0.3 });
+  }
+  for (const w of winds) { w.x -= 80 * w.dir * dt; w.life -= dt; }
+  winds = winds.filter(w => w.life > 0);
+}
+
+function spark(x, y, color, n) {
+  for (let i = 0; i < n; i++) shards.push({ x, y, vx: rand(-160, 160), vy: rand(-200, 60), size: rand(2, 4), color, life: 0.3, max: 0.3, a: rand(0, 6) });
+}
+// 倒れたときに砕け散る
+function burst(o, color, n) {
+  for (let i = 0; i < n; i++) shards.push({ x: o.x + Math.random() * o.w, y: o.y + Math.random() * o.h, vx: rand(-140, 140), vy: rand(-260, 20), size: rand(4, 11), color, life: 0.9, max: 0.9, a: rand(0, 6) });
+}
+function updateShards(dt) {
+  for (const s of shards) { s.x += s.vx * dt; s.y += s.vy * dt; s.vy += 300 * dt; s.a += 5 * dt; s.life -= dt; }
+  shards = shards.filter(s => s.life > 0);
+}
+
+// ============================================================
+//  11. ゲームの進み方
+// ============================================================
+function update(dt) {
+  game.t += dt;
+  shake *= Math.pow(0.01, dt);
+
+  // 画面の切り替え
+  if (game.next !== null) {
+    game.fade += dt * 2;
+    if (game.fade >= 1) { game.fade = 1; 
+      if (game.next === "title") { game.state = "title"; game.t = 0; }
+      else loadStage(game.next);
+      game.next = null;
+    }
+    return;
+  }
+  game.fade = Math.max(0, game.fade - dt * 1.5);
+  if (["lang", "title", "menu", "join"].includes(game.state)) return;
+  if (game.state === "lobby" || game.state === "pvp") {   // オンライン対戦
+    copied = copied > 0 ? Math.max(0, copied - dt) : Math.min(0, copied + dt);
+    pvpStep(dt);
+    if (game.state === "pvp") {
+      updateBullets(dt); updateWind(dt); updateShards(dt);
+      const goal = stage.w < VW ? (stage.w - VW) / 2 : clamp(mid(player) - VW / 2, 0, stage.w - VW);
+      camX = game.t < 0.1 ? goal : camX + (goal - camX) * Math.min(1, dt * 7);
+    }
+    return;
+  }
+  if (game.state !== "dead") updatePlayer(dt);
+  if (game.state === "play" || game.state === "dead") updateEnemies(dt);
+  updateBullets(dt);
+  updateWind(dt);
+  updateShards(dt);
+
+  // ステージ5：敵が次々に出てくる（同時に6体まで）
+  game.spawn -= dt;
+  if (game.state === "play" && game.queue.length && enemies.length < 6 && game.spawn <= 0) {
+    const [kind, weapon] = game.queue.shift();
+    const side = Math.random() < 0.5 ? camX + 30 : camX + VW - 90;
+    enemies.push(makeEnemy(kind, clamp(side, 20, stage.w - 80), weapon));
+    game.spawn = 0.7;
+  }
+
+  const allDown = !enemies.length && !game.queue.length;
+  if (game.state === "play" && allDown) {
+    if (stage.door) {                                   // 大扉が開く
+      game.door = Math.min(1, game.door + dt * 0.6);
+      if (game.door < 1) shake = Math.max(shake, 2);
+      else if (Math.abs(mid(player) - (stage.door + 85)) < 35) goTo(game.stage + 1);
+    } else { game.state = "clear"; game.t = 0; bullets = bullets.filter(b => !b.foe); stopMelee(); }
+  }
+  // クリア後：画面の右へ走り抜けたら次へ
+  if (game.state === "clear" && (player.x > camX + VW + 10 || game.t > 6)) goTo(game.stage + 1);
+  if (game.state === "dead" && game.t > 2) goTo(game.stage);
+
+  // カメラ
+  if (game.state !== "clear") {
+    const goal = stage.w < VW ? (stage.w - VW) / 2 : clamp(mid(player) - VW * 0.42, 0, stage.w - VW);
+    camX = game.t < 0.1 ? goal : camX + (goal - camX) * Math.min(1, dt * 7);
+  }
+}
+
+// ============================================================
+//  12. 背景
+// ============================================================
+function sky(...colors) {
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  colors.forEach((c, i) => g.addColorStop(i / (colors.length - 1), c));
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, VW, H);
+}
+// 横に並べて描く。depthが小さいほど遠くてゆっくり動く
+function layer(depth, step, draw) {
+  const from = Math.floor(camX * depth / step) - 2;
+  const to = from + Math.ceil(VW / step) + 4;
+  for (let i = from; i <= to; i++) draw(i * step - camX * depth, i);
+}
+function poly(color, ...p) {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(p[0], p[1]);
+  for (let i = 2; i < p.length; i += 2) ctx.lineTo(p[i], p[i + 1]);
+  ctx.fill();
+}
+function rect(color, x, y, w, h) { ctx.fillStyle = color; ctx.fillRect(x, y, w, h); }
+function oval(color, x, y, rx, ry = rx) {
+  ctx.fillStyle = color;
+  ctx.beginPath(); ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2); ctx.fill();
+}
+function glow(x, y, r, color) {   // colorは "255,160,60" の形
+  const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+  g.addColorStop(0, `rgba(${color},0.55)`); g.addColorStop(1, `rgba(${color},0)`);
+  ctx.fillStyle = g; ctx.fillRect(x - r, y - r, r * 2, r * 2);
+}
+function torch(x, y) {
+  const f = Math.sin(game.t * 11 + x) * 2;
+  glow(x, y - 8, 60 + f * 2, "255,150,50");
+  rect("#3a2a22", x - 3, y, 6, 16);
+  poly("#ff8a2a", x - 6, y + 1, x, y - 18 - f, x + 6, y + 1);
+  poly("#ffe38a", x - 3, y + 1, x, y - 9 - f, x + 3, y + 1);
+}
+
+const backgrounds = {
+  city() {
+    sky("#5a6fb8", "#e79a8e", "#ffd9a0");
+    oval("#fff0c8", VW * 0.72, 210, 34);
+    layer(0.15, 70, (x, i) => { const h = 90 + rnd(i) * 130; rect("#b07f98", x, 400 - h, 62, h); });
+    layer(0.35, 130, (x, i) => {
+      const h = 130 + rnd(i, 1) * 150, w = 100;
+      rect("#4c4668", x, 400 - h, w, h);
+      if (rnd(i, 2) > 0.6) rect("#4c4668", x + 44, 400 - h - 26, 5, 26);
+      for (let r = 0; r < Math.floor(h / 26) - 1; r++) for (let c = 0; c < 4; c++)
+        rect(rnd(i * 31 + r * 7 + c, 3) > 0.45 ? "#ffd98a" : "#3b3654", x + 10 + c * 22, 400 - h + 14 + r * 26, 13, 14);
+    });
+    layer(0.7, 330, (x, i) => {                         // お店と街灯
+      const c = ["#d9665b", "#3f8f8a", "#d39b3a"][Math.floor(rnd(i, 4) * 3)];
+      rect("#6b5a63", x, 290, 170, 110);
+      rect("#ffe6b0", x + 14, 326, 90, 46); rect("#40343f", x + 120, 326, 34, 74);
+      for (let s = 0; s < 8; s++) rect(s % 2 ? "#fff4e4" : c, x - 4 + s * 22.5, 296, 22.5, 20);
+      rect("#2c2a38", x + 236, 250, 5, 150); rect("#2c2a38", x + 236, 250, 26, 4);
+      glow(x + 260, 260, 40, "255,230,160"); oval("#fff3c4", x + 260, 257, 6);
+    });
+  },
+  grass() {
+    sky("#4fa8e8", "#a9dcf7", "#eaf8e4");
+    oval("#fffbe0", VW * 0.2, 85, 30);
+    layer(0.08, 260, (x, i) => { const y = 60 + rnd(i) * 80; oval("#fff", x, y, 46, 16); oval("#fff", x + 28, y - 11, 28, 17); oval("#fff", x + 58, y, 36, 13); });
+    layer(0.2, 300, (x, i) => oval("#8fc7a0", x, 420, 230, 110 + rnd(i) * 60));
+    layer(0.4, 240, (x, i) => oval("#64ad62", x, 430, 190, 80 + rnd(i, 1) * 40));
+    layer(0.65, 210, (x, i) => {
+      const s = 0.8 + rnd(i, 2) * 0.5;
+      rect("#6b4a2f", x - 5 * s, 400 - 60 * s, 10 * s, 60 * s);
+      oval("#2f7d3c", x, 400 - 82 * s, 36 * s, 32 * s); oval("#3f9a49", x - 12 * s, 400 - 92 * s, 22 * s, 19 * s);
+    });
+  },
+  cave() {
+    sky("#171426", "#2b2546", "#1c1830");
+    layer(0.15, 120, (x, i) => { const h = 60 + rnd(i) * 130; poly("#332c52", x - 60, 0, x + 60, 0, x + rnd(i, 1) * 20, h); poly("#332c52", x - 70, H, x + 70, H, x, 400 - h * 0.8); });
+    layer(0.4, 200, (x, i) => {
+      const h = 40 + rnd(i, 2) * 90;
+      poly("#443a68", x - 34, 0, x + 34, 0, x + 4, h);
+      const c = rnd(i, 3) > 0.5 ? ["#66e0ff", "80,200,255"] : ["#c58bff", "180,110,255"];
+      glow(x + 90, 372, 80, c[1]);
+      poly(c[0], x + 78, 400, x + 84, 352, x + 92, 400);
+      poly(c[0], x + 90, 400, x + 102, 366, x + 108, 400);
+      poly("#fff", x + 82, 392, x + 84, 358, x + 86, 392);
+    });
+  },
+  mountain() {
+    sky("#5b8fd0", "#bcd8ee", "#f6e9dc");
+    layer(0.1, 280, (x, i) => {
+      const h = 210 + rnd(i) * 80, t = 400 - h;
+      poly("#8c9fc0", x - 230, 400, x, t, x + 230, 400);
+      poly("#fff", x - 58, t + 53, x, t, x + 58, t + 53, x + 26, t + 42, x + 6, t + 64, x - 22, t + 44);
+    });
+    layer(0.25, 230, (x, i) => { const h = 120 + rnd(i, 1) * 80; poly("#66799c", x - 170, 400, x - 20, 400 - h, x + 20, 400 - h * 0.85, x + 170, 400); });
+    layer(0.35, 340, (x, i) => { ctx.globalAlpha = 0.6; oval("#fff", x, 290 + rnd(i, 2) * 50, 130, 13); ctx.globalAlpha = 1; });
+    layer(0.6, 170, (x, i) => {
+      const s = 0.7 + rnd(i, 3) * 0.6;
+      for (let n = 0; n < 3; n++) poly("#2f4f4c", x - (26 - n * 6) * s, 400 - n * 22 * s, x, 400 - (44 + n * 22) * s, x + (26 - n * 6) * s, 400 - n * 22 * s);
+    });
+  },
+  hall() {
+    sky("#1d1729", "#3a2c44", "#2a1f30");
+    layer(0.5, 90, (x, i) => { for (let r = 0; r < 8; r++) rect(rnd(i * 9 + r) > 0.5 ? "#40324b" : "#382b43", x + (r % 2) * 45, 60 + r * 43, 86, 39); });
+    ctx.save();
+    ctx.translate(-camX, 0);
+    drawDoor(stage.door);
+    for (let x = 60; x < stage.w; x += 230) if (Math.abs(x + 20 - stage.door - 85) > 120) { pillar(x, 40, 400, 40); torch(x + 135, 220); }
+    ctx.restore();
+    rect("#1b1424", 0, 0, VW, 44); rect("#5a4350", 0, 40, VW, 8);
+  },
+  // 円い広間：赤い柱、紫のもや、床の紋章
+  boss() {
+    sky("#2a1c4a", "#4b3a86", "#3b2c5c");
+    const c = stage.w / 2 - camX;                       // 部屋の真ん中
+    for (let i = -7; i <= 7; i++) rect(i % 2 ? "#372a66" : "#3f3174", c + i * 90 - 41, 90, 82, 205);
+    rect("#241a44", c - 58, 130, 116, 165); oval("#241a44", c, 132, 58, 42);
+    glow(c, 210, 130, "110,110,255");
+    for (let s = 0; s < 4; s++) rect(["#6d6079", "#62566e", "#574c62", "#4c4257"][s], c - 80 - s * 16, 278 + s * 7, 160 + s * 32, 8);
+    // 床と紋章
+    const g = ctx.createLinearGradient(0, 295, 0, 400);
+    g.addColorStop(0, "#54436a"); g.addColorStop(1, "#7a5a45");
+    ctx.fillStyle = g; ctx.fillRect(0, 300, VW, 100);
+    ctx.save();
+    ctx.translate(c, 352); ctx.scale(1, 0.105);
+    oval("#a8713f", 0, 0, 430);
+    glow(0, 0, 420, "255,190,110");
+    ctx.strokeStyle = "#5d3820"; ctx.lineWidth = 9;
+    for (const r of [425, 370, 210, 90]) { ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.stroke(); }
+    ctx.beginPath();
+    for (let i = 0; i <= 8; i++) { const a = i * 3 * Math.PI / 4 + 0.2; ctx.lineTo(Math.cos(a) * 370, Math.sin(a) * 370); }
+    ctx.stroke();
+    ctx.restore();
+    // 柱（奥 → 手前）
+    for (const [d, top, bottom, w] of [[105, 95, 292, 20], [215, 80, 312, 27], [345, 60, 335, 36], [510, 30, 372, 54]])
+      for (const s of [-1, 1]) { pillar(c + s * d - w / 2, top, bottom, w); if (d < 400) torch(c + s * d, mix(top, bottom, 0.45)); }
+    // 天井の輪
+    ctx.fillStyle = "#6e4a30"; ctx.fillRect(0, 0, VW, 26);
+    ctx.strokeStyle = "#8d6a4c"; ctx.lineWidth = 34;
+    ctx.beginPath(); ctx.ellipse(c, 8, 540, 66, 0, 0, Math.PI); ctx.stroke();
+    ctx.strokeStyle = "#4a3222"; ctx.lineWidth = 3;
+    for (let i = 1; i < 24; i++) { const a = i * Math.PI / 24, x = Math.cos(a), y = Math.sin(a); ctx.beginPath(); ctx.moveTo(c + x * 523, 8 + y * 50); ctx.lineTo(c + x * 557, 8 + y * 82); ctx.stroke(); }
+  },
+};
+
+function pillar(x, top, bottom, w) {
+  const g = ctx.createLinearGradient(x, 0, x + w, 0);
+  g.addColorStop(0, "#7d2f24"); g.addColorStop(0.4, "#d9623f"); g.addColorStop(1, "#6b261f");
+  ctx.fillStyle = g; ctx.fillRect(x, top, w, bottom - top);
+  for (const y of [top, mix(top, bottom, 0.25), mix(top, bottom, 0.72)]) rect("#40302f", x - 2, y, w + 4, w * 0.16 + 2);
+  rect("#574a52", x - w * 0.18, bottom - w * 0.35, w * 1.36, w * 0.35);
+}
+
+function drawDoor(x) {
+  const w = 170, top = 130, o = game.door;
+  rect("#6d5a62", x - 22, top - 26, w + 44, 400 - top + 26);
+  rect("#8a737a", x - 30, top - 38, w + 60, 16);
+  rect("#0c0a1c", x, top, w, 400 - top);
+  if (o > 0) { ctx.save(); ctx.beginPath(); ctx.rect(x, top, w, 270); ctx.clip(); ctx.globalAlpha = o; glow(x + w / 2, 290, 190, "110,130,255"); ctx.restore(); }
+  for (const s of [0, 1]) {                             // 左右の扉が横に開く
+    const dw = w / 2 * (1 - o * 0.88), dx = s ? x + w - dw : x;
+    rect("#4c3a5e", dx, top, dw, 270);
+    ctx.strokeStyle = "#b08a4a"; ctx.lineWidth = 3;
+    ctx.strokeRect(dx + dw * 0.1, top + 12, dw * 0.8, 112); ctx.strokeRect(dx + dw * 0.1, top + 138, dw * 0.8, 118);
+    oval("#d9b05e", s ? dx + dw * 0.18 : dx + dw * 0.82, top + 131, 6 * (1 - o * 0.7), 6);
+  }
+}
+
+const soil = {   // [上の色, 中の色, 足場の色]
+  city: ["#8b8794", "#4a4853", "#7b5c52"], grass: ["#4fae3f", "#7a5534", "#8a6238"], cave: ["#6b5f92", "#2d2647", "#574c7c"],
+  mountain: ["#f4f8ff", "#6d7482", "#7d8594"], hall: ["#75606b", "#2f2432", "#6a5661"], boss: ["#7d6a5a", "#3b3330", "#7d6a5a"],
+};
+function drawBlocks() {
+  const [top, body, plat] = soil[stage.theme];
+  rect("rgba(12,8,24,0.75)", camX - 20, 404, VW + 40, 80);   // 穴の中は暗く
+  for (const b of blocks) {
+    if (b.x > camX + VW || b.x + b.w < camX) continue;
+    rect(b.ground ? body : plat, b.x, b.y, b.w, b.h);
+    rect(top, b.x, b.y, b.w, b.ground ? 9 : 5);
+    if (!b.ground) continue;
+    for (let x = b.x + 20; x < b.x + b.w - 20; x += 46) {
+      if (stage.theme === "grass") poly(top, x, b.y, x + 4, b.y - 9, x + 7, b.y, x + 11, b.y - 6, x + 13, b.y);
+      else if (stage.theme === "city") rect("#d8d2c0", x, b.y + 26, 24, 4);
+      else rect("rgba(255,255,255,0.08)", x + rnd(x) * 16, b.y + 16 + rnd(x, 1) * 18, 14, 5);
+    }
+  }
+}
+
+// ============================================================
+//  13. キャラクターを描く
+// ============================================================
+// 棒人間（自分も雑魚も同じ体。INK = 線の色）
+function drawFighter(f, INK) {
+  const now = performance.now();
+  const h = f.h;
+  const air = !f.onGround;
+  const sliding = f.slide.time > 0;
+  const running = f.vx !== 0 && f.onGround && !sliding && f.melee.time <= 0;
+  const move = f.melee.time > 0 ? f.melee.move.name : "";   // 今出している技
+  const t = move ? 1 - f.melee.time / f.melee.len : 0;      // 技の進み具合（0→1）
+  const e = t * t * (3 - 2 * t);                        // tをなめらかにしたもの
+  const k = Math.sin(t * Math.PI);                      // 0→1→0（伸ばして戻す）
+  const FAR = "#8a8799";                                   // 奥側（左）の手の色
+  const TRAIL = "rgba(255,255,255,0.65)";               // 攻撃の跡の色
+
+  ctx.save();
+  ctx.translate(f.x + f.w / 2, f.y);     // 頭の上の真ん中を(0, 0)にする
+  ctx.scale(f.dir, 1);                             // 左向きなら左右反転
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+
+  // 点をつないで線を引く： line([x1, y1, x2, y2, ...], 色, 太さ)
+  function line(p, color = INK, width = 3) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    ctx.moveTo(p[0], p[1]);
+    for (let i = 2; i < p.length; i += 2) ctx.lineTo(p[i], p[i + 1]);
+    ctx.stroke();
+  }
+  function circle(x, y, r, fill) {
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    if (fill) { ctx.fillStyle = INK; ctx.fill(); }
+    else { ctx.strokeStyle = INK; ctx.lineWidth = 3; ctx.stroke(); }
+  }
+  // 攻撃の跡（だ円の一部）
+  function trail(x, y, rx, ry, from, to) {
+    ctx.strokeStyle = TRAIL;
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.ellipse(x, y, rx, ry, 0, from, to, to < from);
+    ctx.stroke();
+  }
+  function drawGun(x) {
+    ctx.fillStyle = "#8b8fa3";
+    ctx.fillRect(x, 10, 16, 4);   // 銃身
+    ctx.fillRect(x, 14, 4, 6);    // 持ち手
+  }
+
+  // ----- スライディング -----
+  if (sliding) {
+    line([-12, 11, -20, 19], FAR);            // 後ろの手
+    circle(-14, 4, 5);                        // 頭
+    line([-12, 10, -5, 19]);                  // 体
+    line([-5, 19, 4, 13, 8, 22]);             // 曲げた足
+    line([-5, 19, 20, 22]);                   // 伸ばした足
+    if (f.weapon === 2) { line([-12, 11, 4, 14]); drawGun(4); }
+    else line([-12, 11, -3, 12]);
+    if (f.weapon === 1) line([-20, 19, -44, 12], "#f5f5f5");
+    ctx.restore();
+    return;                                   // ここで終わり
+  }
+
+  // ひざの曲がった足： (腰x, 腰y) から (足x, 足y) へ
+  function leg(hx, hy, fx, fy, bend = 0) {
+    line([hx, hy, (hx + fx) / 2 + bend, (hy + fy) / 2, fx, fy]);
+  }
+  // ----- 回転切り：体ごと前に30度かたむけて、きりもみ回転 -----
+  if (move === "回転切り") {
+    const TILT = 30;                                    // かたむき（度）
+    const r = f.melee.move.reach;
+    const on = clamp(Math.min(t, 1 - t) / 0.15);        // 最初にかたむいて最後に戻る
+    const a = Math.PI - t * Math.PI * 5;                // 2回転半
+    const c = Math.cos(a), s = Math.sin(a);
+    ctx.translate(0, h - 8 * k);                        // 足元を中心にして、少し浮く
+    ctx.rotate(TILT * on * Math.PI / 180);
+    ctx.translate(0, -h);
+    trail(0, 6, 16, 4, a + 4, a + 1);                   // 体のまわりの風
+    trail(0, h - 8, 20, 5, a + 5, a + 2);
+    trail(0, 18, r - 2, 11, a + 2.8, a);                // 刀の跡
+    line([0, 16, -c * 13, 18 - s * 4], FAR);            // 左手は反対側に広げる
+    circle(0, 6, 5);
+    line([0, 12, 0, h * 0.65]);
+    line([0, h * 0.65, c * 4, h]);                      // 足はそろえてねじる
+    line([0, h * 0.65, -c * 4, h - 3]);
+    line([0, 16, c * 13, 18 + s * 4]);
+    line([c * 15, 18 + s * 4, c * r, 18 + s * 11], "#f5f5f5");
+    ctx.restore();
+    return;
+  }
+
+  // ----- 体の位置 -----
+  const swing = running ? Math.sin(now / 80) * 10 : 5;
+  const bob = running ? Math.abs(Math.sin(now / 80)) * 2 : Math.sin(now / 400);
+  let hipX = 0;                  // 腰を前に出す量
+  let drop = 0;                  // 腰を落とす量
+  let lean = running ? 5 : 0;    // 肩を前に出す量
+  let front = 9, back = -9;      // 踏んばるときの前足と後ろ足
+
+  const stepIn = clamp(t / 0.3);                                       // 踏み込み（最初の3割で完了）
+  const chamber = clamp(Math.min(t / 0.25, (1 - t) / 0.2));            // 蹴り：ひざを抱える
+  const snap = clamp((t - 0.25) / 0.15) * clamp((0.85 - t) / 0.15);    // 蹴り：ひざから先を伸ばす
+
+  if (move === "左ジャブ") lean = 4 * k;
+  if (move === "右アッパー") {
+    hipX = 8 * stepIn;
+    front = 9 + 13 * stepIn;
+    back = -12;
+    drop = 8 * stepIn * (1 - clamp((t - 0.3) / 0.4));   // 沈んでから伸び上がる
+    lean = hipX + 5 * stepIn - 4 * e;
+  }
+  if (move === "回し蹴り") { lean = -13 * chamber; hipX = 2 * chamber; }
+  if (move === "縦切り") {
+    hipX = 7 * e; front = 9 + 11 * e; back = -11; drop = 4 * e; lean = 13 * e;
+  }
+  if (move === "燕返し") {
+    hipX = 8; front = 21; back = -13; drop = 5; lean = 20 - 3 * e;   // 踏み込んだまま前のめり
+  }
+
+  drop *= h / 40;                            // しゃがみ中はひかえめ
+  const sh = 15 + bob + drop;                // 肩の高さ
+  const hip = h * 0.65 + drop;               // 腰の高さ
+  const headX = lean + (lean - hipX) * 0.4;  // 頭は体のかたむきの先
+
+  circle(headX, 6 + bob + drop, 5);
+  line([lean + (headX - lean) * 0.3, 12 + bob + drop, hipX, hip]);
+
+  // ----- 足 -----
+  if (move === "回し蹴り") {
+    // テコンドー：ひざを高く抱えて → 頭の高さへパンッと伸ばして → たたむ
+    const kneeX = mix(mix(-4, 14, chamber), 19, snap);
+    const kneeY = mix(mix((hip + h) / 2, hip - 10, chamber), (hip + 2) / 2, snap);
+    const footX = mix(mix(-9, 4, chamber), 38, snap);
+    const footY = mix(mix(h, hip - 1, chamber), 1, snap);
+    if (snap > 0 && t < 0.7) {
+      ctx.strokeStyle = TRAIL;
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(8, hip);
+      ctx.quadraticCurveTo(footX + 2, hip - 2, footX, footY);
+      ctx.stroke();
+    }
+    line([hipX, hip, 0, h]);                              // 軸足
+    line([hipX, hip, kneeX, kneeY, footX, footY]);        // 蹴り足
+  } else if (move && !air) {
+    leg(hipX, hip, front, h, 3);                          // 前足はひざを曲げる
+    leg(hipX, hip, back, h);
+  } else {
+    line([0, hip, swing, h]);
+    line([0, hip, -swing, air ? h - 6 : h]);
+  }
+
+  // ----- 手と武器 -----
+  if (f.weapon === 2) {
+    line([lean, sh, lean + 9, 19], FAR);
+    line([lean, sh, lean + 12, 15]);
+    drawGun(lean + 12);
+
+  } else if (move === "左ジャブ") {
+    const x = lean + 8 + 18 * k;
+    line([lean, sh, lean + 5, sh + 6, lean + 8, sh - 1]);   // 右手はガード
+    line([lean, sh, x, sh - 1], FAR);
+    circle(x, sh - 1, 3.5, true);
+
+  } else if (move === "右アッパー") {
+    const up = clamp((t - 0.25) / 0.45);     // 踏み込んでから打つ
+    const a = 2.1 - 3.4 * up;                // 後ろ下 → 前 → 真上
+    const r = 15 + 7 * up;
+    const x = lean + Math.cos(a) * r;
+    const y = sh + Math.sin(a) * r;
+    line([lean, sh, lean + 5, sh + 6, lean + 9, sh], FAR);  // 左手はガード
+    if (up > 0) trail(lean, sh, r, r, Math.min(2.1, a + 1.8), a);
+    line([lean, sh, x, y]);
+    circle(x, y, 4, true);
+
+  } else if (move === "回し蹴り") {
+    line([lean, sh, lean + 6, sh + 6, lean + 9, sh - 1], FAR);          // ガード
+    line([lean, sh, lean + 5 - 13 * snap, sh + 7 + 2 * snap]);          // 蹴る瞬間に後ろへ振る
+
+  } else if (f.weapon === 1) {
+    // 縦切り：上→下、燕返し：下→上、何もしていないとき：構え
+    let a = 0.5, r = 46;
+    if (move) r = f.melee.move.reach;
+    if (move === "縦切り") { a = -2.2 + 2.65 * e; trail(lean, sh, r - 6, r - 6, -2.2, a); }
+    if (move === "燕返し") { a = 0.35 - 2.1 * e;  trail(lean, sh, r - 6, r - 6, 0.35, a); }
+    const c = Math.cos(a), s = Math.sin(a);
+    const arm = r - 34;                      // 燕返しは腕も伸びる
+    line([lean, sh, lean + c * (arm - 3), sh + s * (arm - 3) + 2], FAR);
+    line([lean, sh, lean + c * arm, sh + s * arm]);
+    line([lean + c * (arm + 2), sh + s * (arm + 2), lean + c * r, sh + s * r], "#f5f5f5");
+
+  } else {
+    const handY = air ? sh - 8 : sh + 10;
+    line([lean, sh, lean - swing, handY], FAR);
+    line([lean, sh, lean + swing, handY]);
+  }
+  ctx.restore();
+}
+
+// だんだん細くなる管（首やしっぽ）。4つの点で曲げる
+function tube(color, x0, y0, x1, y1, x2, y2, x3, y3, r0, r1) {
+  ctx.fillStyle = color;
+  for (let i = 0; i <= 22; i++) {
+    const t = i / 22, u = 1 - t;
+    const x = u*u*u*x0 + 3*u*u*t*x1 + 3*u*t*t*x2 + t*t*t*x3;
+    const y = u*u*u*y0 + 3*u*u*t*y1 + 3*u*t*t*y2 + t*t*t*y3;
+    ctx.beginPath(); ctx.arc(x, y, mix(r0, r1, t), 0, Math.PI * 2); ctx.fill();
+  }
+}
+function limb(color, width, ...p) {
+  ctx.strokeStyle = color; ctx.lineWidth = width; ctx.lineCap = "round"; ctx.lineJoin = "round";
+  ctx.beginPath(); ctx.moveTo(p[0], p[1]);
+  for (let i = 2; i < p.length; i += 2) ctx.lineTo(p[i], p[i + 1]);
+  ctx.stroke();
+}
+
+// 竜の頭（右向き）。open = 口の開き 0〜1
+function dragonHead(x, y, s, color, dark, open, horn = "#efe3c8") {
+  ctx.save();
+  ctx.translate(x, y); ctx.scale(s, s);
+  poly(horn, -8, -9, -30, -24, -14, -2);                         // 角
+  poly(horn, -2, -11, -18, -30, -6, -8);
+  poly(dark, -12, 2, 24, 6 + open * 12, 20, 12 + open * 14, -10, 14); // 下あご
+  if (open > 0.1) poly("#7a1420", -4, 2, 24, 3, 22, 7 + open * 12, -6, 9);
+  poly(color, -16, -10, 4, -14, 30, -4, 32, 3, 8, 6, -14, 10);        // 上あご
+  for (const t of [12, 19, 26]) poly("#fff", t, 3, t + 5, 3, t + 2.5, 9);
+  poly("#ffe94a", 2, -9, 11, -6, 4, -4);                              // 目
+  rect("#200", 6, -8, 2, 3);
+  ctx.restore();
+}
+
+function wing(x, y, size, flap, color, bone) {
+  const tx = x - size * 0.9, ty = y - size * flap;
+  poly(color, x, y, x - size * 0.2, y - size * 0.7 * flap - 8, tx, ty, x - size * 0.95, y + size * 0.15, x - size * 0.7, y - size * 0.05, x - size * 0.5, y + size * 0.3, x - size * 0.3, y + size * 0.05);
+  limb(bone, 3, x, y, x - size * 0.2, y - size * 0.7 * flap - 8, tx, ty);
+}
+
+// --- 盾持ち ---
+function drawShield(e) {
+  const step = e.vx ? Math.sin(game.t * 9) * 7 : 0;
+  const open = e.stun > 0;                    // 盾がくずれている
+  const bash = e.act === "bash" ? 12 : e.wind > 0 ? -8 : 0;
+  const skin = "#c98558", dark = "#a56842";
+  limb("#3d4257", 13, -7, 42, -9 - step, 60); limb("#4c536d", 13, 7, 42, 9 + step, 60);
+  limb(dark, 11, -17, 14, -25, 27, -15, 38);                          // 奥の腕
+  poly(skin, -24, 8, 24, 8, 15, 44, -14, 44);                         // 逆三角の胴体
+  limb(dark, 2, 0, 14, 0, 40); limb(dark, 2, -14, 21, 14, 21); limb(dark, 2, -9, 30, 9, 30);   // 筋肉
+  rect("#2b2e3f", -15, 42, 31, 7); rect("#d9b05e", -4, 42, 8, 7);
+  oval(skin, -21, 12, 9); oval(skin, 21, 12, 10);                     // 肩
+  oval(skin, 3, -3, 9, 10); poly("#6d7690", -7, -5, 3, -17, 13, -5); rect("#200", 6, -3, 4, 2);
+  const sx = open ? 26 : 24 + bash, sy = open ? 24 : 0;
+  limb(skin, 11, 20, 13, 27, 25, sx, sy + 28);
+  ctx.save();
+  ctx.translate(sx, sy); if (open) ctx.rotate(0.6);
+  poly("#5b6684", 0, 0, 14, 4, 16, 46, 7, 60, -2, 50); poly("#93a3c9", 3, 5, 11, 8, 13, 43, 7, 53, 2, 46);
+  oval("#ffd36a", 7, 27, 5);
+  ctx.restore();
+}
+
+// --- ワイバーン（細い体に、長い羽としっぽ）---
+function longWing(x, y, len, flap, color, bone) {
+  const ex = x - len * 0.18, ey = y - len * 0.42 * flap - 6;       // ひじ
+  const tx = x - len, ty = y - len * 0.75 * flap;                  // 羽の先
+  poly(color, x + 4, y, ex, ey, tx, ty, x - len * 0.72, y - len * 0.2 * flap + 5, x - len * 0.52, y - len * 0.12 * flap + 13, x - len * 0.28, y + 6);
+  limb(bone, 2.5, x + 4, y, ex, ey, tx, ty);
+  limb(bone, 1.2, ex, ey, x - len * 0.72, y - len * 0.2 * flap + 5); limb(bone, 1.2, ex, ey, x - len * 0.52, y - len * 0.12 * flap + 13);
+}
+function drawWyvern(e) {
+  const diving = e.act === "dive", t = game.t + e.seed;
+  const flap = diving ? 0.3 : Math.sin(t * 8) * 0.95, sway = Math.sin(t * 4) * 9;
+  if (diving) ctx.rotate(0.5);
+  longWing(6, 9, 78, flap * 0.85, "#1f5b62", "#174a50");
+  tube("#2f8f93", -10, 11, -40, 10, -62, 22 + sway, -104, 8 + sway, 5.5, 1);          // 長いしっぽ
+  poly("#e0703c", -100, 9 + sway, -120, 1 + sway, -114, 9 + sway, -119, 17 + sway);
+  oval("#2f8f93", 1, 11, 18, 6.5); oval("#cfe8c0", 4, 14, 12, 3);
+  limb("#1f5b62", 2.5, -6, 15, -13, 22, -8, 26);
+  tube("#2f8f93", 13, 9, 22, 7, 26, 0, 32, 0, 5, 3);
+  dragonHead(35, -1, 0.44, "#2f8f93", "#1f6b70", diving || e.wind > 0 ? 1 : 0.1);
+  longWing(4, 8, 90, flap, "#3fb0ac", "#1f5b62");
+}
+
+// --- 中ボスのドラゴン ---
+function drawDragon(e) {
+  const c = "#a8322e", d = "#7a1f22", step = e.vx ? Math.sin(game.t * 10) * 10 : 0;
+  const open = e.act === "breath" || e.act === "balls" || e.wind > 0 ? 1 : 0.15;
+  const flap = 0.75 + Math.sin(game.t * 3) * 0.2;
+  wing(0, 30, 105, flap * 0.9, "#5c1a24", d);
+  tube(d, -40, 62, -90, 60, -100, 100, -140, 82, 24, 4); poly("#e8b04a", -136, 82, -160, 68, -154, 94);
+  limb(d, 20, -34, 66, -44 - step, 82, -36 - step, 94); limb(d, 18, 30, 66, 38 + step, 82, 34 + step, 94);
+  oval(c, 0, 56, 60, 34); oval("#e6b981", 8, 68, 44, 18);
+  limb(c, 22, -24, 66, -32 + step, 82, -24 + step, 94); limb(c, 20, 40, 66, 48 - step, 82, 46 - step, 94);
+  for (let i = 0; i < 6; i++) poly("#e8b04a", -48 + i * 17, 32 - Math.sin((i + 1) / 2.4) * 8, -40 + i * 17, 14 - Math.sin((i + 1) / 2.4) * 8, -32 + i * 17, 32 - Math.sin((i + 1) / 2.4) * 8);
+  tube(c, 44, 48, 66, 40, 58, 6, 80, 6, 24, 13);
+  dragonHead(88, 6, 1.25, c, d, open);
+  wing(-6, 32, 120, flap, "#c5473a", d);
+}
+
+// --- ラスボス：ライオンの体、三つの竜の首、ヘビのしっぽ ---
+function drawHydra(e) {
+  const heads = hydraHeads(e).map(p => ({ x: (p.x - mid(e)) * e.dir, y: p.y - e.y }));
+  const angry = e.heads.some(h => h.state === "sealed");
+  const fur = angry ? "#a8542f" : "#b87a3c", dark = angry ? "#6d2a20" : "#7d4c26", mane = angry ? "#5b1420" : "#54261f";
+  const step = e.vx ? Math.sin(game.t * 6) * 12 : 0;
+  const flap = 0.8 + Math.sin(game.t * 2.4) * 0.15;
+  const scales = [["#8f2f2c", "#5f1c20"], ["#33689a", "#1f4468"], ["#4f7f35", "#335522"]];
+  const neck = (i, bx, by) => {
+    const p = heads[i], h = e.heads[i];
+    if (h.state !== "alive") {                          // 首の根元だけ
+      tube(scales[i][0], bx, by, bx + 8, by, p.x - 12, p.y, p.x, p.y, 23, 17);
+      oval(h.state === "sealed" ? "#2a1a1c" : "#c22a35", p.x + 7, p.y, 11, 15);
+      if (h.state === "broken") {                       // 復活しかけ：光る芽が育つ
+        const n = 1 - h.revive / REVIVE_TIME;
+        glow(p.x + 10, p.y - 4, 34 + n * 26, "255,255,190");
+        if (h.flash <= 0) dragonHead(p.x + 14, p.y - 8, 0.25 + n * 0.75, scales[i][0], scales[i][1], 0.4);
+      }
+      return;
+    }
+    if (h.flash > 0) ctx.globalAlpha = 0.45;
+    tube(scales[i][0], bx, by, bx + 30, by - 60, p.x - 60, p.y - 10, p.x - 12, p.y + 2, 23, 12);
+    const biting = e.act === "bite" && e.head === i;
+    const open = biting || e.act === "breath" ? 1 : 0.25 + Math.sin(game.t * 3 + i * 2) * 0.2;
+    if (biting && e.wind > 0) glow(p.x, p.y, 55, "255,60,40");       // かみつく前に光る
+    dragonHead(p.x, p.y, 1.25, ...scales[i], open);
+    ctx.globalAlpha = 1;
+  };
+  wing(-10, 40, 150, flap * 0.85, "#3a2050", "#24122f");
+  // ヘビのしっぽ
+  const sway = Math.sin(game.t * 2) * 14;
+  tube("#5c7a35", -92, 70, -150, 80, -150, 0, -128 + sway, -22, 16, 8);
+  dragonHead(-122 + sway, -24, 0.7, "#5c7a35", "#3b5122", 0.5);
+  // 奥の足、体
+  limb(dark, 30, -62, 88, -74 - step, 118, -62 - step, 138); limb(dark, 28, 50, 90, 60 + step, 118, 58 + step, 138);
+  neck(0, 40, 50);
+  oval(fur, -8, 78, 104, 50); oval(dark, -4, 104, 74, 20);
+  limb(fur, 34, -52, 92, -58 + step, 118, -46 + step, 136); limb(fur, 32, 66, 92, 74 - step, 118, 76 - step, 136);
+  for (const x of [-46 + step, 76 - step]) for (let i = 0; i < 3; i++) poly("#f3ead2", x + 6 + i * 8, 140, x + 16 + i * 8, 150, x + 14 + i * 8, 138);
+  // たてがみ
+  for (let i = 0; i < 13; i++) { const a = i / 13 * Math.PI * 2 + Math.sin(game.t * 3 + i) * 0.05; poly(mane, 62 + Math.cos(a - 0.3) * 38, 62 + Math.sin(a - 0.3) * 38, 62 + Math.cos(a) * 62, 62 + Math.sin(a) * 60, 62 + Math.cos(a + 0.3) * 38, 62 + Math.sin(a + 0.3) * 38); }
+  oval(mane, 62, 62, 42);
+  neck(1, 68, 48); neck(2, 78, 74);
+  wing(-16, 42, 170, flap, "#5a3278", "#2f1a40");
+}
+
+function drawEnemy(e) {
+  if (e.x > camX + VW + 250 || e.x + e.w < camX - 250) return;
+  ctx.save();
+  ctx.globalAlpha = e.born > 0 ? 0.35 : 1;
+  if (e.flash > 0) ctx.globalAlpha = 0.45;              // 当たると一瞬うすくなる
+  if (e.kind === "grunt") {
+    drawFighter(e, stage.foe);
+    limb("#ffd34a", 3, mid(e) - 5, e.y + 5, mid(e) + 5, e.y + 5);   // 黄色いハチマキ
+    limb("#ffd34a", 2, mid(e) - 5 * e.dir, e.y + 5, mid(e) - 15 * e.dir, e.y + 8 + Math.sin(game.t * 10) * 2);
+  } else {
+    ctx.translate(mid(e), e.y);
+    ctx.scale(e.dir, 1);
+    ({ shield: drawShield, wyvern: drawWyvern, dragon: drawDragon, hydra: drawHydra })[e.kind](e);
+  }
+  ctx.restore();
+
+  if (e.wind > 0 && e.kind !== "hydra") {              // 攻撃の合図
+    ctx.fillStyle = "#ff3b30"; ctx.font = "bold 22px sans-serif"; ctx.textAlign = "center";
+    ctx.fillText("！", mid(e), e.y - 18);
+  }
+  if (e.hp < e.maxHp && e.kind !== "hydra") {          // HPバー
+    const w = Math.max(34, e.w * 0.8);
+    rect("rgba(0,0,0,0.55)", mid(e) - w / 2, e.y - 13, w, 5);
+    rect("#ff5a4a", mid(e) - w / 2, e.y - 13, w * clamp(e.hp / e.maxHp), 5);
+  }
+}
+
+// ============================================================
+//  14. タイトルと言語選択
+// ============================================================
+const SERIF = '"Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", "Noto Serif CJK JP", Georgia, serif';
+const hero = makeFighter(0, 1, 1);
+hero.onGround = true;
+hero.y = 0;
+
+function drawTitleScene() {
+  const t = game.t, gx = VW * 0.76, floor = 392;
+  sky("#0b0a1e", "#27163f", "#6b2440", "#c2553c");
+  for (let i = 0; i < 70; i++) { ctx.globalAlpha = 0.35 + 0.35 * Math.sin(t * 1.5 + i); rect("#fff", rnd(i) * VW, rnd(i, 1) * 200, 1.6, 1.6); }
+  ctx.globalAlpha = 1;
+  glow(gx, 150, 230, "255,190,140"); oval("#ffe2bd", gx, 150, 108);
+  for (let i = -1; i < VW / 150 + 1; i++) { const h = 90 + rnd(i, 5) * 90; poly("#2c1836", i * 150 - 120, floor, i * 150 + 40, floor - h, i * 150 + 200, floor); }
+
+  // 門の後ろからのぞく三つの首
+  const heads = [[-120, 88, -1], [6, 42, 1], [128, 98, 1]];
+  heads.forEach(([hx, hy, d], i) => {
+    const x = gx + hx + Math.sin(t * 0.8 + i * 2) * 7, y = hy + Math.cos(t + i * 1.7) * 6;
+    tube("#1a0f26", gx + hx * 0.35, 260, gx + hx * 0.2 - d * 30, 200, x - d * 60, y + 40, x - d * 12, y + 2, 34, 15);
+    ctx.save();
+    ctx.translate(x, y); ctx.scale(d, 1);
+    dragonHead(0, 0, 1.6, "#1a0f26", "#120a1b", 0.35 + 0.25 * Math.sin(t * 1.3 + i * 2), "#4a3650");
+    ctx.restore();
+    glow(x + d * 10, y - 10, 26, ["255,110,50", "110,210,255", "150,240,90"][i]);
+  });
+
+  // 大きな門
+  rect("#120b1c", gx - 118, 172, 236, floor - 172);
+  poly("#120b1c", gx - 150, 176, gx - 128, 150, gx + 128, 150, gx + 150, 176);
+  rect("#3d2640", gx - 118, 172, 236, 5);
+  const g = ctx.createLinearGradient(0, 190, 0, floor);
+  g.addColorStop(0, "#5a78ff"); g.addColorStop(1, "#dbe7ff");
+  ctx.fillStyle = g; ctx.fillRect(gx - 24, 190, 48, floor - 190);
+  for (const s of [-1, 1]) {
+    const x = s < 0 ? gx - 98 : gx + 24;
+    rect("#2a1a35", x, 190, 74, floor - 190);
+    ctx.strokeStyle = "#8c6236"; ctx.lineWidth = 2.5;
+    ctx.strokeRect(x + 9, 202, 56, 76); ctx.strokeRect(x + 9, 290, 56, 90);
+  }
+  glow(gx, 310, 150, "120,150,255");
+
+  rect("#0f0916", 0, floor, VW, H - floor);
+  ctx.globalAlpha = 0.5; poly("#7f97ff", gx - 24, floor, gx + 24, floor, gx + 10, H, gx - 190, H); ctx.globalAlpha = 1;   // 門からの光
+
+  // 門へ向かう主人公
+  const hx = gx - 190;
+  ctx.save();
+  ctx.translate(hx, floor + 14 - 40 * 1.9); ctx.scale(1.9, 1.9);
+  for (let i = 0; i < 2; i++) {                         // マフラー
+    const w = Math.sin(t * 5 + i) * 4;
+    ctx.strokeStyle = i ? "#e23b3b" : "#a81f2b"; ctx.lineWidth = 3.4; ctx.lineCap = "round";
+    ctx.beginPath(); ctx.moveTo(1, 13); ctx.bezierCurveTo(-10, 10 + w, -20, 18 - w, -34, 11 + w + i * 5); ctx.stroke();
+  }
+  ctx.translate(-15, 0);
+  drawFighter(hero, "#f4efe8");
+  ctx.restore();
+
+  for (let i = 0; i < 34; i++) {                        // 火の粉
+    const k = (rnd(i, 7) + t * (0.05 + rnd(i, 8) * 0.06)) % 1;
+    ctx.globalAlpha = Math.sin(k * Math.PI) * 0.9;
+    oval("#ffae5a", (rnd(i, 9) * VW + Math.sin(t + i) * 20 + k * 60) % VW, H - k * 380, 1 + rnd(i, 3) * 1.6);
+  }
+  ctx.globalAlpha = 1;
+}
+
+function serif(text, x, y, size, color, align = "left") {
+  ctx.font = `bold ${size}px ${SERIF}`;
+  ctx.textAlign = align;
+  ctx.shadowColor = "rgba(0,0,0,0.8)"; ctx.shadowBlur = size * 0.35 * scale;
+  ctx.fillStyle = color; ctx.fillText(text, x, y);
+  ctx.shadowBlur = 0;
+}
+
+function drawTitle() {
+  drawTitleScene();
+  const x = VW * 0.075;
+  if (lang === "ja") {
+    serif("三首ノ門", x, 172, Math.min(92, VW * 0.105), "#fff3e2");
+    serif("み く び の も ん", x + 6, 204, 17, "#ffb98f");
+  } else {
+    const s = Math.min(58, VW * 0.066);
+    serif("GATE OF", x, 128, s, "#fff3e2");
+    serif("THREE HEADS", x, 128 + s * 1.05, s, "#fff3e2");
+  }
+  ctx.globalAlpha = 0.65 + 0.35 * Math.sin(game.t * 3.5);
+  label(tr("Enterでスタート"), x + 4, 262, 20, "#ffe9b8");
+  ctx.globalAlpha = 1;
+  label(tr("M 音楽オン/オフ　F 全画面　L 言語"), x + 4, 288, 12, "#d9cfe6");
+}
+
+function langCard(i) { return { x: VW / 2 + (i ? 20 : -240), y: 170, w: 220, h: 130 }; }
+function drawLang() {
+  drawTitleScene();
+  rect("rgba(9,6,20,0.8)", 0, 0, VW, H);
+  serif("言語 / Language", VW / 2, 118, 30, "#fff3e2", "center");
+  [["日本語", "ja"], ["English", "en"]].forEach(([name, code], i) => {
+    const c = langCard(i), on = lang === code;
+    rect(on ? "#c2453a" : "#2b2140", c.x, c.y, c.w, c.h);
+    ctx.strokeStyle = on ? "#ffe9b8" : "#5d4f7a"; ctx.lineWidth = 3; ctx.strokeRect(c.x, c.y, c.w, c.h);
+    serif(name, c.x + c.w / 2, c.y + 77, 34, "#fff", "center");
+  });
+  label("← →  +  Enter", VW / 2, 344, 15, "#d9cfe6", "center");
+}
+
+// ============================================================
+//  15. 画面全体を描く
+// ============================================================
+function drawBullet(b) {
+  const x = b.x + b.w / 2, y = b.y + b.h / 2;
+  if (b.kind === "bullet") rect(b.foe ? b.color : stage.ink, b.x, b.y, b.w, b.h);
+  else if (b.kind === "wave") {
+    ctx.globalAlpha = 0.85;
+    const d = Math.sign(b.vx);
+    poly(b.color, x - d * 26, 400, x - d * 6, b.y + 4, x + d * 12, b.y - 4, x + d * 6, b.y + 12, x + d * 14, 400);
+    ctx.globalAlpha = 1;
+  } else {
+    if (b.mark) { ctx.globalAlpha = 0.5; oval("#ff3b30", x, 398, 20, 4); ctx.globalAlpha = 1; }   // 落ちてくる場所
+    ctx.globalAlpha = 0.35; oval(b.color, x - b.vx * 0.03, y - b.vy * 0.03, b.w * 0.75); ctx.globalAlpha = 1;
+    oval(b.color, x, y, b.w / 2, b.h / 2); oval("#fff6d8", x, y, b.w / 4, b.h / 4);
+  }
+}
+
+function label(text, x, y, size, color = "#fff", align = "left") {
+  ctx.font = `bold ${size}px "Hiragino Sans", "Noto Sans JP", sans-serif`;
+  ctx.textAlign = align;
+  ctx.lineWidth = size / 6; ctx.lineJoin = "round"; ctx.strokeStyle = "rgba(0,0,0,0.7)";
+  ctx.strokeText(text, x, y);
+  ctx.fillStyle = color; ctx.fillText(text, x, y);
+}
+
+function drawHUD() {
+  const p = player;
+  label("HP", 14, 27, 14);
+  rect("rgba(0,0,0,0.6)", 40, 14, 184, 16);
+  rect(p.hp > 50 ? "#5fd35a" : p.hp > 25 ? "#f2c230" : "#f0483c", 42, 16, 180 * clamp(p.hp / PLAYER_HP), 12);
+  let text = tr(weapons[p.weapon]);
+  if (p.weapon === 2) text += gun.reload > 0 ? tr("　リロード中...") : tr("　弾 ") + gun.ammo + "/" + gun.max;
+  if (p.melee.time > 0) text += "　" + tr(p.melee.move.name);
+  label(text, 14, 52, 15);
+  label(tr(stage.name), VW - 14, 27, 14, "#fff", "right");
+
+  const boss = enemies.find(e => e.kind === "hydra");
+  if (boss) {                                          // 頭ごとにHPバーが3本
+    label(tr("ヒュドラキマイラ"), VW / 2, 58, 15, "#ffd9d0", "center");
+    const show = clamp(game.t - 1), w = 44, wide = HEAD_BARS * (w + 4);
+    for (const h of boss.heads) {
+      const x = VW / 2 + (h.i - 1) * (wide + 22) - wide / 2, y = 68;
+      if (h.state === "broken") {
+        rect("rgba(0,0,0,0.65)", x, y, wide - 4, 10);
+        rect("#fff3b0", x + 1, y + 1, (wide - 6) * clamp(1 - h.revive / REVIVE_TIME), 8);   // 復活ゲージ
+      } else for (let i = 0; i < HEAD_BARS; i++) {
+        rect("rgba(0,0,0,0.65)", x + i * (w + 4), y, w, 10);
+        rect(HEAD_COLORS[h.i], x + i * (w + 4) + 1, y + 1, (w - 2) * clamp(h.hp / HEAD_BAR_HP * show - i), 8);
+      }
+      if (h.state === "sealed") label(tr("破壊"), x + wide / 2 - 2, y + 10, 12, "#ff9a90", "center");
+      if (h.state === "broken") label(tr("復活を止めろ ") + h.hits + "/" + STOP_HITS, x + wide / 2 - 2, y + 26, 12, "#fff3b0", "center");
+    }
+  } else if (game.state === "play") label(tr("残り ") + (enemies.length + game.queue.length), VW - 14, 48, 14, "#ffe08a", "right");
+
+  if (game.state === "play" && game.t < 2.2) { ctx.globalAlpha = clamp(2.2 - game.t); label(tr(stage.name), VW / 2, 190, 38, "#fff", "center"); ctx.globalAlpha = 1; }
+  if (game.stage === 0 && game.state === "play" && game.t < 12)
+    label(tr("A/D 移動　W ジャンプ　S しゃがむ　左右+スペース スライディング　J 攻撃　1/2/3 武器　R リロード　M 音楽　F 全画面"), VW / 2, 438, 12, "#fff", "center");
+  if (game.door >= 1) label(tr("扉の中へ →"), VW / 2, 120, 22, "#bcd0ff", "center");
+  if (game.state === "clear") label("STAGE CLEAR", VW / 2, 190, 44, "#ffe08a", "center");
+  if (game.state === "dead") label(tr("やられた…"), VW / 2, 200, 42, "#ff8a80", "center");
+  if (game.state === "win" && game.t > 1) {
+    label("GAME CLEAR", VW / 2, 190, 54, "#ffe08a", "center");
+    label(tr("Enterでタイトルへ"), VW / 2, 230, 18, "#fff", "center");
+  }
+}
+
+function draw() {
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  const menus = { lang: drawLang, title: drawTitle, menu: drawMenu, join: drawJoin, lobby: drawLobby };
+  if (menus[game.state]) {
+    menus[game.state]();
+    if (game.fade > 0) rect(`rgba(0,0,0,${game.fade})`, 0, 0, VW, H);
+    return;
+  }
+  backgrounds[stage.theme]();
+
+  ctx.save();
+  ctx.translate(-camX + rand(-shake, shake) * 0.5, rand(-shake, shake) * 0.5);
+  drawBlocks();
+  for (const e of enemies) drawEnemy(e);
+
+  ctx.lineWidth = 2;                                   // 走ったときの風
+  ctx.strokeStyle = "#fff";
+  for (const w of winds) {
+    ctx.globalAlpha = w.life / 0.3;
+    ctx.beginPath(); ctx.moveTo(w.x, w.y); ctx.lineTo(w.x - w.len * w.dir, w.y); ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+
+  const blink = player.safe > 0 && player.flash <= 0 && Math.floor(game.t * 20) % 2;   // 無敵中は点滅
+  if (game.state === "pvp") drawPvpFighters();
+  else if (game.state !== "dead" && !blink) drawFighter(player, player.flash > 0 ? "#ff3b30" : stage.ink);
+
+  for (const b of bullets) drawBullet(b);
+  for (const s of shards) {
+    ctx.globalAlpha = clamp(s.life / s.max);
+    const c = Math.cos(s.a) * s.size, n = Math.sin(s.a) * s.size;
+    poly(s.color, s.x + c, s.y + n, s.x - n, s.y + c, s.x - c * 0.6, s.y - n);
+  }
+  ctx.globalAlpha = 1;
+  ctx.restore();
+
+  if (game.state === "pvp") drawPvpHUD(); else drawHUD();
+  if (game.fade > 0) rect(`rgba(0,0,0,${game.fade})`, 0, 0, VW, H);
+}
+
+// ============================================================
+//  16. BGMと効果音（音のファイルは使わず、楽器の音も計算で作る）
+//  vol=曲の大きさ  lead=メロディーの楽器 second=2周目に加わる楽器 band=伴奏
+//  chords=1小節に1つ  melody=8分音符。"-"は伸ばす、"."は休み
+//  bass と drums は、1小節を16マスに分けた楽譜
+// ============================================================
+const songs = {
+  // タイトル：ピアノと弦楽器で、静かに
+  title: { vol: 1.5, bpm: 76,
+    lead: [["piano", 1, 0.5]], second: [["strings", 1, 0.1]],
+    band: [["piano", "arp", 0.2], ["strings", "pad", 0.07]], bass: ["bass", "1...............", 0.3],
+    drums: {},
+    chords: "Dm Bb F C Dm Bb Gm A",
+    melody: "D5 - - - A4 - F5 - | E5 - D5 - - - . . | C5 - - - A4 - C5 - | E5 - - - - - . . | F5 - - - E5 - D5 - | A5 - - G5 F5 - D5 - | G5 - F5 - E5 - D5 - | C#5 - - - - - . ." },
+  // 1 街：ピアノとギターで、明るくてのんびり
+  city: { vol: 1.2, bpm: 116,
+    lead: [["piano", 1, 0.42]], second: [["flute", 1, 0.2]],
+    band: [["guitar", "arp", 0.28], ["strings", "pad", 0.035]], bass: ["bass", "1.....1.5.....5.", 0.5],
+    drums: { kick: "x.......x.x.....", snare: "....o.......o...", shaker: "o.x.o.x.o.x.o.x." },
+    chords: "G D Em C G D C D C D Bm Em C D G G",
+    melody: `D5 - B4 D5 G5 - F#5 E5 | D5 - A4 - F#5 - D5 - | E5 - G5 - B5 - A5 G5 | E5 - - - C5 D5 E5 - |
+             D5 - B4 D5 G5 - A5 B5 | A5 - F#5 - D5 - - - | E5 - C5 - G5 - E5 C5 | D5 - - - - - . . |
+             E5 - G5 - C6 - B5 A5 | A5 - F#5 - A5 - - - | B5 - F#5 - D5 - F#5 - | G5 - - E5 B4 - - - |
+             C5 D5 E5 G5 - - E5 - | F#5 - A5 - D6 - C6 A5 | B5 - G5 - D5 - B4 - | G4 - - - . . D5 -` },
+  // 2 草原：はずむピアノとフルートとウッドベース（swing = はずみ方）
+  grass: { vol: 1.05, bpm: 176, swing: 0.3,
+    lead: [["flute", 1, 0.26], ["piano", 1, 0.26]], second: [["piano", 2, 0.16]],
+    band: [["piano", "stab", 0.22], ["guitar", "stab", 0.2]], bass: ["bass", "1.......5.......", 0.6],
+    drums: { kick: "x.......x.......", snare: "....o.......o...", hat: "x...x.x.x...x.x." },
+    chords: "C Am F G C Am D G F Fm C A D G C G",
+    melody: `G4 . C5 . E5 - D5 C5 | . A4 . C5 - . E5 . | F5 . F5 E5 . C5 . A4 | B4 - . D5 . G4 . . |
+             G4 . C5 . E5 - G5 E5 | . C5 . A4 - . C5 . | F#5 . A5 F#5 . D5 . C5 | B4 - . G4 A4 B4 D5 . |
+             A5 . F5 . C5 - F5 A5 | G#5 . F5 . C5 - D5 . | G5 . E5 . C5 - E5 G5 | C#5 . E5 . A5 - G5 . |
+             F#5 . D5 . A4 . F#5 . | G5 . F5 . D5 . B4 . | C5 . E5 G5 . E5 C5 . | G4 . A4 . B4 . . .` },
+  // 3 洞窟：低い弦と声、ぽつんと鳴るピアノ
+  cave: { vol: 1.7, bpm: 66,
+    lead: [["piano", 1, 0.45]], second: [["choir", 1, 0.09]],
+    band: [["strings", "low", 0.12], ["choir", "pad", 0.07]], bass: ["bass", "1...............", 0.4],
+    drums: { taiko: "x.........o.....", drip: ".....x.......x.." },
+    chords: "Cm Cm Ab G Cm Db Fm G",
+    melody: `C5 - - - - - Eb5 D5 | - - - - G4 - - - | C5 - - - Eb5 - - - | D5 - - - - - B4 - |
+             G5 - - - F5 - Eb5 - | F5 - - - - - Db5 - | C5 - - - Ab4 - - - | B4 - - - - - . .` },
+  // 4 山岳：心臓みたいな太鼓、刻む弦、トランペット
+  mountain: { vol: 1.05, bpm: 146, crash: 1,
+    lead: [["brass", 1, 0.2]], second: [["strings", 2, 0.1]],
+    band: [["strings", "pulse", 0.13], ["piano", "low", 0.35]], bass: ["bass", "1.1.1.1.1.1.1.1.", 0.4],
+    drums: { taiko: "x..x....x..x....", snare: "....o.......o.oo", hat: "x.x.x.x.x.x.x.x." },
+    chords: "Am Am F G Am Am Dm E F G Am Am F G E E",
+    melody: `A4 - - C5 E5 - D5 C5 | E5 - - - A5 - G5 E5 | F5 - - C5 F5 - G5 A5 | G5 - - D5 B4 - - - |
+             A4 - - C5 E5 - D5 C5 | E5 - - - C6 - B5 A5 | A5 - F5 - D5 - F5 - | G#5 - - - E5 - - - |
+             C6 - - A5 F5 - A5 - | B5 - - G5 D5 - G5 - | A5 - E5 - C5 - E5 - | A5 - - - - - B5 C6 |
+             C6 - - A5 F5 - A5 C6 | D6 - - B5 G5 - B5 D6 | E6 - - - D6 - B5 - | G#5 - - - E5 - . .` },
+  // 5 迷宮：チクタク鳴る時計と、せまってくる弦とピアノ
+  hall: { vol: 1.1, bpm: 152, crash: 1,
+    lead: [["strings", 1, 0.17], ["piano", 1, 0.3]], second: [["piano", 2, 0.22]],
+    band: [["strings", "pulse", 0.09], ["piano", "low", 0.4]], bass: ["bass", "1.1.1.8.1.1.1.8.", 0.45],
+    drums: { clock: "x...o...x...o...", kick: "x.....x...x.....", snare: "....x.......x..o", hat: "o.o.o.o.o.o.o.o." },
+    chords: "Dm Dm Eb Dm Bb Bb A A",
+    melody: `D5 . D5 Eb5 . D5 . C5 | D5 . A4 . D5 F5 E5 D5 | Eb5 . Eb5 F5 . Eb5 . D5 | D5 . A4 . F4 . A4 . |
+             F5 . F5 G5 . F5 . D5 | Bb4 . D5 . F5 - E5 D5 | C#5 . E5 . G5 . E5 . | A5 - - - G5 - E5 C#5` },
+  // ボス：ゆがんだギター、激しいドラム、ピアノ。後半はコーラスも（grid: 16 = 楽譜が16分音符）
+  boss: { vol: 1, bpm: 150, grid: 16, crash: 1,
+    lead: [["piano", 1, 0.5], ["brass", 0, 0.11]], second: [["strings", 1, 0.15]],
+    band: [["distortion", "chug", 0.2], ["choir", "pad", 0.11, 8], ["strings", "pulse", 0.07, 8]], bass: ["bass", "1.111.111.111.18", 0.45],
+    drums: { kick: "x..xx.x.x..xx.x.", snare: "....x.......x...", hat: "x.o.x.o.x.o.x.o." },
+    chords: "Fm Fm Db Eb Fm Fm Db C Db Eb Fm Fm Bbm Eb C C",
+    melody: `F5 . C5 F5 . Ab5 . G5 . F5 . Eb5 F5 . C5 . | F5 . C5 F5 . Bb5 . Ab5 . G5 . E5 F5 - - . |
+             Db5 . Ab4 Db5 . F5 . Ab5 . F5 . Db5 Ab5 . C6 . | Bb5 . G5 Eb5 . G5 . Bb5 . Ab5 . G5 Eb5 - - . |
+             F5 . C5 F5 . Ab5 . G5 . F5 . Eb5 F5 . C5 . | F5 . C5 F5 . C6 . B5 . Bb5 . Ab5 G5 . F5 . |
+             Ab5 . Ab5 F5 . Db5 . F5 . Ab5 . B5 C6 - - - | C6 . Bb5 . G5 . E5 . C5 . E5 . G5 . Bb5 . |
+             Ab5 - - - - - F5 - Db5 - F5 - Ab5 - C6 - | Bb5 - - - - - G5 - Eb5 - G5 - Bb5 - Db6 - |
+             C6 - - - - - Ab5 - F5 - Ab5 - C6 - F6 - | E6 - F6 - E6 - C6 - Ab5 - G5 - F5 - - - |
+             Db6 - - - - - Bb5 - F5 - Bb5 - Db6 - F6 - | Eb6 - - - - - Db6 - Bb5 - G5 - Eb5 - G5 - |
+             E5 . G5 . Bb5 . C6 . E6 . C6 . Bb5 . G5 . | C6 C6 . C6 . C6 . C6 C6 . B5 . C6 . . .` },
+};
+const music = { ac: null, out: null, sfx: null, room: null, song: null, step: 0, next: 0, on: true };
+const bank = {};      // 作った楽器の音をしまっておく場所
+
+const SEMI = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+// "C#5" → 周波数（Hz）
+function freq(name) {
+  const [, n, s, o] = name.match(/^([A-G])([#b]?)(\d)$/);
+  const midi = 12 * (+o + 1) + SEMI[n] + (s === "#" ? 1 : s === "b" ? -1 : 0);
+  return 440 * Math.pow(2, (midi - 69) / 12);
+}
+// "Am" → 和音の3つの音（低いオクターブ）
+function chordNotes(name) {
+  const minor = name.endsWith("m");
+  const root = freq((minor ? name.slice(0, -1) : name) + "2");
+  return [0, minor ? 3 : 4, 7].map(s => root * Math.pow(2, s / 12));
+}
+
+// ----- 楽器の音を計算で作る -----
+const noise = () => Math.random() * 2 - 1;
+// 秒数と計算式から音のデータを作る（1回作ったら使い回す）
+function sound(key, sec, fill) {
+  if (bank[key]) return bank[key];
+  const sr = music.ac.sampleRate, buf = music.ac.createBuffer(1, Math.ceil(sr * sec), sr), d = buf.getChannelData(0);
+  const f0 = fill(d, sr);
+  let peak = 0;
+  for (const v of d) peak = Math.max(peak, Math.abs(v));
+  for (let i = 0; i < d.length; i++) d[i] /= peak || 1;
+  const fade = Math.min(400, d.length);
+  if (!f0?.loop) for (let i = 0; i < fade; i++) d[d.length - 1 - i] *= i / fade;
+  return bank[key] = { buf, f0: f0?.f || f0, loop: f0?.loop };
+}
+// はじいた弦（ギターやベース）。短いノイズをぐるぐる回すと弦の音になる
+function pluck(d, sr, f, damp, soft) {
+  const n = Math.round(sr / f), line = new Float32Array(n);
+  let lp = 0;
+  for (let i = 0; i < n; i++) { lp += (noise() - lp) * soft; line[i] = lp; }
+  for (let i = 0, p = 0; i < d.length; i++) {
+    const q = (p + 1) % n;
+    d[i] += line[p];
+    line[p] = (line[p] + line[q]) * 0.5 * damp;
+    p = q;
+  }
+  return sr / (n - 0.5);
+}
+// 伸ばす楽器（弦・声・フルート・トランペット）。倍音の量で音色が決まる
+function sustained(d, sr, f, parts, spread, vib, breath) {
+  f = Math.round(f * 2) / 2;                           // 2秒でぴったりくり返すように
+  const size = 2048, table = new Float32Array(size + 1);
+  parts.forEach((a, k) => { if ((k + 1) * f < sr * 0.4) for (let i = 0; i <= size; i++) table[i] += a * Math.sin(2 * Math.PI * (k + 1) * i / size + k * k); });
+  for (let s of spread) {
+    if (f < 150) s = Math.sign(s) * 0.5;               // 低い音は、ずれを小さく
+    let ph = Math.random();
+    for (let i = 0; i < d.length; i++) {
+      ph += (f + s) / sr * 1;
+      const v = ph + vib * Math.sin(2 * Math.PI * 5.5 * i / sr) / 10;
+      d[i] += table[Math.floor((v - Math.floor(v)) * size)];
+    }
+  }
+  if (breath) { let lp = 0; for (let i = 0; i < d.length; i++) { lp += (noise() - lp) * 0.25; d[i] += lp * breath; } }
+  return { f, loop: true };
+}
+const makers = {
+  piano: [3.2, (d, sr, f) => {
+    for (let n = 1; n <= 14; n++) {
+      const fn = n * f * Math.sqrt(1 + 0.0004 * n * n);  // 本物のピアノは倍音が少し高めにずれる
+      if (fn > sr * 0.45) break;
+      const amp = Math.pow(n, -1.25) * (0.25 + Math.abs(Math.sin(n * Math.PI / 7.5)));
+      const slow = 0.55 + f / 420 + n * 0.22, fast = slow * 5;
+      for (const cents of [-0.0004, 0.0005]) {           // 弦が2本ある
+        const w = 2 * Math.PI * fn * (1 + cents) / sr, c = 2 * Math.cos(w);
+        let a = 0, b = -Math.sin(w), e1 = 0.6, e2 = 0.4;
+        const k1 = Math.exp(-fast / sr), k2 = Math.exp(-slow / sr);
+        for (let i = 0; i < d.length; i++) { d[i] += a * amp * (e1 + e2); const t = c * a - b; b = a; a = t; e1 *= k1; e2 *= k2; }
+      }
+    }
+    let lp = 0;
+    for (let i = 0; i < sr * 0.04; i++) { lp += (noise() - lp) * 0.2; d[i] = d[i] * Math.min(1, i / 60) + lp * 0.5 * Math.exp(-i / sr * 120); }   // ハンマーの音
+    return f;
+  }],
+  guitar: [2.2, (d, sr, f) => pluck(d, sr, f, 0.996, 0.55)],
+  bass: [2.2, (d, sr, f) => {
+    const f0 = pluck(d, sr, f, 0.998, 0.16);
+    for (let i = 0; i < d.length; i++) d[i] += 0.25 * Math.sin(2 * Math.PI * f0 * i / sr) * Math.exp(-i / sr * 2.5) * Math.min(1, i / 200);
+    return f0;
+  }],
+  distortion: [1.6, (d, sr, f) => {                      // 根音 + 5度 + オクターブをゆがませる
+    const f0 = pluck(d, sr, f, 0.998, 0.6);
+    pluck(d, sr, f0 * 1.4983, 0.998, 0.6); pluck(d, sr, f0 * 2, 0.998, 0.6);
+    let a = 0, b = 0, hp = 0;
+    for (let i = 0; i < d.length; i++) {
+      hp += (d[i] - hp) * 0.012;
+      const v = Math.tanh((d[i] - hp) * 14);
+      a += (v - a) * 0.38; b += (a - b) * 0.38; d[i] = b;
+    }
+    return f0;
+  }],
+  strings: [2, (d, sr, f) => sustained(d, sr, f, Array.from({ length: 22 }, (_, k) => Math.pow(k + 1, -1.1) * Math.exp(-k * f / 5200)), [-1, -0.5, 0.5, 1], 0.01, 0.05)],
+  choir: [2, (d, sr, f) => sustained(d, sr, f, Array.from({ length: 24 }, (_, k) => { const h = (k + 1) * f; return (Math.exp(-(((h - 650) / 260) ** 2)) + 0.6 * Math.exp(-(((h - 1080) / 260) ** 2)) + 0.12 * Math.exp(-(((h - 2700) / 500) ** 2)) + 0.12 / (k + 1)); }), [-1, 0, 0.5], 0.02, 0.35)],
+  flute: [2, (d, sr, f) => sustained(d, sr, f, [1, 0.32, 0.12, 0.04, 0.02], [0], 0.014, 0.14)],
+  brass: [2, (d, sr, f) => sustained(d, sr, f, Array.from({ length: 18 }, (_, k) => Math.min(1, (k + 1.6) / 3) * Math.exp(-k * f / 2300)), [-0.5, 0.5], 0.012, 0.02)],
+};
+// 楽器ごとの [立ち上がり, 余韻, ホールの響き]
+const touch = { piano: [0.002, 0.25, 0.3], guitar: [0.002, 0.2, 0.22], bass: [0.003, 0.08, 0.05], distortion: [0.002, 0.04, 0.06],
+  strings: [0.07, 0.22, 0.45], choir: [0.16, 0.4, 0.6], flute: [0.045, 0.1, 0.35], brass: [0.03, 0.12, 0.3] };
+
+function instrument(name, f) {
+  const root = Math.round((69 + 12 * Math.log2(f / 440)) / 6) * 6;     // 半オクターブごとに1つ作って、間は速さで調整
+  const [sec, fill] = makers[name];
+  return sound(name + root, sec, (d, sr) => fill(d, sr, 440 * Math.pow(2, (root - 69) / 12)));
+}
+function note(name, f, t, len, vol) {
+  const ac = music.ac, s = instrument(name, f), [attack, release, wet] = touch[name];
+  const o = ac.createBufferSource(), g = ac.createGain();
+  o.buffer = s.buf; o.playbackRate.value = f / s.f0; o.loop = !!s.loop;
+  vol *= music.song.vol * rand(0.88, 1.05);                             // 人が弾くみたいに、強さを少しばらつかせる
+  const a = Math.min(attack, len * 0.4);
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(vol, t + a);
+  g.gain.setValueAtTime(vol, t + Math.max(a, len));
+  g.gain.setTargetAtTime(0, t + Math.max(a, len), release / 3);
+  o.connect(g).connect(music.out);
+  const w = ac.createGain(); w.gain.value = wet; g.connect(w).connect(music.room);
+  o.start(t); o.stop(t + len + release * 2 + 0.05);
+}
+
+// ----- ドラムと効果音も計算で作る（x = たってからの秒数）-----
+const TAU = Math.PI * 2;
+function shape(key, sec, fn) {
+  return sound(key, sec, (d, sr) => { for (let i = 0; i < d.length; i++) d[i] = fn(i / sr); return 1; });
+}
+// 高い音から低い音へ落ちる「ドン」
+const boom = (x, hi, lo, drop, fade) => Math.sin(TAU * (lo * x + (hi - lo) * (1 - Math.exp(-drop * x)) / drop)) * Math.exp(-fade * x);
+const metal = (x, list, fade) => list.reduce((s, f, i) => s + Math.sin(TAU * f * x + i) * Math.exp(-fade * x * (1 + i * 0.35)), 0) / list.length;
+let nz = 0;                                            // こもったノイズ用
+const soft = k => nz += (noise() - nz) * k;
+
+const hits = {
+  // ドラム
+  kick:   () => shape("kick", 0.4, x => Math.tanh(1.6 * boom(x, 165, 48, 38, 9) + 0.5 * noise() * Math.exp(-260 * x))),
+  snare:  () => shape("snare", 0.32, x => 0.6 * boom(x, 240, 185, 30, 20) + 0.25 * Math.sin(TAU * 331 * x) * Math.exp(-28 * x) + 0.65 * (noise() - soft(0.3)) * Math.exp(-15 * x)),
+  hat:    () => shape("hat", 0.09, x => (noise() - soft(0.75)) * Math.exp(-60 * x) + 0.3 * metal(x, [6200, 7430, 8810, 9970], 55)),
+  shaker: () => shape("shaker", 0.12, x => (noise() - soft(0.7)) * Math.sin(Math.min(1, x / 0.1) * Math.PI)),
+  crash:  () => shape("crash", 2.2, x => (noise() - soft(0.6)) * Math.exp(-2.6 * x) + 0.5 * metal(x, [3170, 4210, 5390, 6830, 8120], 2)),
+  taiko:  () => shape("taiko", 0.9, x => Math.tanh(1.5 * boom(x, 120, 62, 24, 5) + 0.6 * soft(0.12) * Math.exp(-45 * x))),
+  clock:  () => shape("clock", 0.09, x => metal(x, [1180, 1790, 2630], 75)),
+  drip:   () => shape("drip", 0.25, x => Math.sin(TAU * (1100 * x + 2600 * x * x)) * Math.exp(-26 * x)),
+  // 攻撃が当たったとき
+  punch:  () => shape("punch", 0.22, x => Math.tanh(2 * boom(x, 210, 70, 40, 20) + 2.2 * soft(0.25) * Math.exp(-55 * x))),
+  bigkick: () => shape("bigkick", 0.6, x => Math.tanh(2.6 * boom(x, 190, 42, 26, 7) + 1.6 * noise() * Math.exp(-48 * x) + 1.5 * soft(0.1) * Math.exp(-12 * x))),
+  slash:  () => shape("slash", 0.3, x => 0.8 * (noise() - soft(0.35)) * Math.exp(-24 * x) + 0.55 * metal(x, [2650, 3710, 5230, 6890], 15) + 0.6 * boom(x, 170, 80, 40, 26)),
+  bigslash: () => shape("bigslash", 0.7, x => 0.9 * (noise() - soft(0.35)) * (Math.exp(-14 * x) + 0.5 * Math.exp(-90 * Math.abs(x - 0.07))) + 0.6 * metal(x, [2210, 3170, 4530, 6040], 6) + 1.1 * boom(x, 160, 45, 24, 9)),
+  bullet: () => shape("bullet", 0.16, x => 1.1 * noise() * Math.exp(-75 * x) + 0.8 * boom(x, 320, 95, 60, 26)),
+  clang:  () => shape("clang", 0.7, x => metal(x, [830, 1385, 2160, 3270, 4710], 6) * 2 + 0.6 * noise() * Math.exp(-160 * x)),
+  crush:  () => shape("crush", 1.3, x => Math.tanh(2.4 * boom(x, 150, 34, 14, 3.5) + (Math.random() < 0.03 * Math.exp(-2.5 * x) ? 6 * noise() : 0) + 2 * soft(0.18) * Math.exp(-5 * x))),
+  hurt:   () => shape("hurt", 0.32, x => Math.tanh(1.8 * boom(x, 340, 90, 14, 11) + 1.4 * soft(0.3) * Math.exp(-30 * x))),
+};
+function strike(name, t, vol, rate = 1, out = music.out, wet = 0.12) {
+  const ac = music.ac, o = ac.createBufferSource(), g = ac.createGain(), w = ac.createGain();
+  o.buffer = hits[name]().buf; o.playbackRate.value = rate;
+  g.gain.value = out === music.out ? vol * music.song.vol : vol; w.gain.value = wet;
+  o.connect(g); g.connect(out); g.connect(w).connect(music.room);
+  o.start(t);
+}
+// 効果音を鳴らす
+const lastSfx = {};
+function sfx(name, vol = 0.8) {
+  const ac = music.ac;
+  if (!ac || ac.state !== "running" || ac.currentTime - (lastSfx[name] ?? -1) < 0.04) return;   // 重なりすぎ防止
+  lastSfx[name] = ac.currentTime;
+  strike(name, ac.currentTime, vol, rand(0.93, 1.07), music.sfx, 0.1);                          // 毎回ほんの少し高さを変える
+}
+
+function setupMusic(ac) {
+  music.ac = ac;
+  const comp = ac.createDynamicsCompressor();          // 音割れ防止
+  comp.threshold.value = -14; comp.ratio.value = 5;
+  const limit = ac.createWaveShaper();                 // それでも大きすぎる音は、なめらかにおさえる
+  limit.curve = Float32Array.from({ length: 1025 }, (_, i) => Math.tanh((i / 512 - 1) * 1.1) * 0.95);
+  comp.connect(limit).connect(ac.destination);
+  music.out = ac.createGain(); music.out.gain.value = music.on ? 0.55 : 0; 
+  const thin = ac.createBiquadFilter();                // 低すぎる音をけずって、メロディーを聞こえやすく
+  thin.type = "lowshelf"; thin.frequency.value = 160; thin.gain.value = -4;
+  music.out.connect(thin).connect(comp);
+  music.sfx = ac.createGain(); music.sfx.gain.value = 0.7; music.sfx.connect(comp);
+  // ホールの響き
+  const hall = ac.createConvolver(), n = Math.floor(ac.sampleRate * 1.8), ir = ac.createBuffer(2, n, ac.sampleRate);
+  for (const c of [0, 1]) { const d = ir.getChannelData(c); let lp = 0; for (let i = 0; i < n; i++) { lp += (noise() - lp) * 0.45; d[i] = lp * Math.pow(1 - i / n, 3); } }
+  hall.buffer = ir;
+  music.room = ac.createGain(); music.room.gain.value = 0.5;
+  music.room.connect(hall).connect(music.out);
+}
+// ブラウザの決まりで、音は最初にキーかクリックがあってから鳴らせる
+let warmList = null;
+function startMusic() {
+  if (!music.ac) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    setupMusic(new AC());
+    warmList = Object.keys(hits).map(k => hits[k]);    // 効果音を先に作っておく
+    for (let m = 36; m <= 90; m += 6) for (const k of ["piano", "strings", "bass", "distortion", "choir", "brass", "flute", "guitar"])
+      if (k !== "distortion" && k !== "bass" || m < 60) warmList.push(() => instrument(k, 440 * Math.pow(2, (m - 69) / 12)));
+    setInterval(playAhead, 40);
+  }
+  if (music.ac.state !== "running") music.ac.resume();
+}
+document.addEventListener("visibilitychange", () => {
+  if (music.ac) document.hidden ? music.ac.suspend() : music.ac.resume();
+});
+function toggleMusic() {
+  music.on = !music.on;
+  if (music.ac) music.out.gain.setTargetAtTime(music.on ? 0.55 : 0, music.ac.currentTime, 0.05);
+}
+
+// 今の場面に合う曲
+function wantedSong() {
+  if (["lang", "title", "menu", "join", "lobby", "win"].includes(game.state)) return songs.title;
+  return songs[stage.theme];
+}
+// 少し先の音まで予約しておく（音がとぎれないように）
+function playAhead() {
+  const ac = music.ac;
+  if (!ac || ac.state !== "running") return;
+  if (warmList.length) warmList.shift()();
+  const want = wantedSong();
+  if (music.song !== want) { music.song = want; music.step = 0; music.next = ac.currentTime + 0.15; }
+  if (music.next < ac.currentTime) music.next = ac.currentTime + 0.05;
+  while (music.next < ac.currentTime + 0.3) playStep();
+}
+
+// 16分音符1つぶんを鳴らす
+function playStep() {
+  const s = music.song;
+  let bpm = s.bpm;
+  const boss = enemies.find(e => e.heads);
+  if (boss) bpm *= 1 + 0.06 * boss.heads.filter(h => h.state === "sealed").length;   // 頭をこわすほど速くなる
+  const sec = 60 / bpm / 4;
+  s.notes ||= s.melody.split("|").flatMap(b => b.trim().split(/\s+/));
+  s.list ||= s.chords.split(" ").map(chordNotes);
+  const total = s.list.length * 16, i = music.step % total, beat = i % 16, bar = Math.floor(i / 16);
+  const chord = s.list[bar], loop = Math.floor(music.step / total);
+  const t = music.next + (s.swing && beat % 4 === 2 ? sec * 2 * s.swing : 0);        // はずむリズム
+
+  // メロディー（1マスの長さ = 16 / grid）。2周目はsecondの楽器も加わる
+  const cell = 16 / (s.grid || 8), n = i / cell;
+  if (i % cell === 0 && !"-.".includes(s.notes[n])) {
+    let hold = 1;
+    while (s.notes[n + hold] === "-") hold++;
+    for (const [name, oct, vol] of loop % 2 ? [...s.lead, ...s.second] : s.lead)
+      note(name, freq(s.notes[n]) * Math.pow(2, oct - 1), t, hold * cell * sec * 0.96, vol * 1.5);
+  }
+
+  // 伴奏： [楽器, ひき方, 音量, 何小節目から]
+  for (const [name, style, vol, from = 0] of s.band) {
+    if (bar < from) continue;
+    if (style === "pad" && beat === 0) for (const f of chord) note(name, f * 2, t, sec * 15.5, vol);
+    if (style === "low" && beat === 0) for (const k of [1, 2]) note(name, chord[0] * k, t, sec * 15, vol);
+    if (style === "arp" && beat % 2 === 0) note(name, chord[[0, 2, 1, 2, 0, 2, 1, 2][beat / 2]] * [1, 1, 2, 2, 2, 2, 2, 1][beat / 2] * (name === "piano" ? 1 : 2), t, sec * 3, vol);
+    if (style === "stab" && beat % 8 === 4) for (const f of chord) note(name, f * 2, t, sec * 1.3, vol);
+    if (style === "pulse" && beat % 2 === 0) for (const k of [0, beat % 4 ? 1 : 2]) note(name, chord[k] * 2, t, sec * 1.1, vol * (beat % 8 ? 0.75 : 1.1));
+    if (style === "chug" && [0, 2, 3, 6, 8, 10, 11, 14].includes(beat)) note(name, chord[0], t, sec * (beat % 8 === 6 ? 1.9 : 0.9), vol);
+  }
+  // ベース： 1=根音 5=5度 8=オクターブ上
+  const b = s.bass[1][beat];
+  if (b !== ".") {
+    let hold = 1;
+    while (beat + hold < 16 && s.bass[1][beat + hold] === ".") hold++;
+    note(s.bass[0], { 1: chord[0], 5: chord[2] / 2, 8: chord[0] * 2 }[b], t, hold * sec * 0.9, s.bass[2] * 0.5);
+  }
+  // ドラム： x=強く o=弱く
+  const loud = { kick: 0.42, snare: 0.62, hat: 0.2, shaker: 0.17, taiko: 0.42, clock: 0.4, drip: 0.2 };
+  for (const name in s.drums) {
+    const d = s.drums[name][beat];
+    if (d !== ".") strike(name, t, loud[name] * (d === "x" ? 1 : 0.45) * rand(0.9, 1.05), name === "drip" ? rand(0.7, 1.3) : 1, music.out, name === "drip" ? 1.5 : 0.12);
+  }
+  if (s.crash) {
+    if (i % 128 === 0) strike("crash", t, 0.3);
+    if (i % 128 >= 120) strike("snare", t, 0.12 + (i % 128 - 120) * 0.045);           // 8小節ごとのドラムロール
+  }
+
+  music.step++;
+  music.next += sec;
+}
+
+// ============================================================
+//  17. オンライン対戦：通信
+//  自分の状態を1秒に30回送り、相手の状態を受け取るだけ。
+//  PeerJSを使って、2人のブラウザどうしを直接つなぐ
+// ============================================================
+const PEER_LIBS = ["https://unpkg.com/peerjs@1.5.5/dist/peerjs.min.js", "https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js"];
+const PEER_OPTIONS = {};
+const CODE_CHARS = "abcdefghjkmnpqrstuvwxyz23456789";   // 見まちがえやすい文字は使わない
+
+// status: off / connecting / open / full / error
+const net = { status: "off", code: "", me: 0, key: null, raw: null, seen: 0, send() {}, close() {}, job: 0 };
+function roomURL() {
+  return location.href.split("#")[0] + "#room-" + net.code;
+}
+// ファイルを直接開いているときは、相手にURLを送れない
+const isFile = location.protocol === "file:";
+function newCode() {
+  return Array.from(crypto.getRandomValues(new Uint32Array(5)), n => CODE_CHARS[n % CODE_CHARS.length]).join("");
+}
+function codeFromURL() {
+  return location.hash.match(/^#room-([a-z0-9]{5})$/)?.[1] || "";
+}
+
+// 相手から何か届いたとき。keyが変わったら別の人（または入り直し）
+function receive(key, data) {
+  if (!data || typeof data !== "object") return;
+  if (net.key !== key) { net.key = key; resetRival(); }
+  net.raw = data;
+  net.seen = performance.now();
+}
+function lostRival() { net.key = null; net.raw = null; }
+
+async function openRoom(code) {
+  leaveRoom();
+  const job = ++net.job;                               // 途中で抜けたら、古い接続は捨てる
+  Object.assign(net, { status: "connecting", code, me: 0 });
+  resetMatch();
+  game.state = "lobby"; game.t = 0;
+  try { if (location.hash !== "#room-" + code) location.hash = "room-" + code; } catch {}
+  try {
+    await connectPeer(code, job);
+  } catch (e) {
+    console.warn("room:", e);
+    if (job === net.job) net.status = "error";
+  }
+}
+function leaveRoom() {
+  net.job++;
+  try { net.close(); } catch {}
+  Object.assign(net, { status: "off", send() {}, close() {} });
+  lostRival();
+}
+
+// --- PeerJS（ブラウザどうしを直接つなぐ）---
+function loadScript(src) {
+  return new Promise((ok, ng) => {
+    const s = document.createElement("script");
+    s.src = src; s.onload = ok; s.onerror = () => ng(new Error("cannot load " + src));
+    document.head.append(s);
+  });
+}
+// 1Pがいなくなったら、2Pは同じ番号の部屋に入り直す（別々の部屋にならないように）
+function retryRoom(job) {
+  if (net.status === "full") return;
+  lostRival();
+  net.status = "connecting";
+  setTimeout(() => { if (job === net.job) openRoom(net.code); }, 700);
+}
+async function connectPeer(code, job) {
+  // 20秒たってもつながらなければ、あきらめて知らせる
+  setTimeout(() => { if (job === net.job && net.status === "connecting") net.status = "error"; }, 20000);
+  if (!window.Peer) await loadScript(PEER_LIBS[0]).catch(() => loadScript(PEER_LIBS[1]));
+  if (job !== net.job) return;
+  const id = "mikubi-no-mon-" + code;
+  const open = (peer, conn) => {
+    net.send = data => { if (conn.open) conn.send(data); };
+    conn.on("data", d => { if (job === net.job) { if (d === "full") { net.status = "full"; return; } net.status = "open"; receive(conn.connectionId, d); } });
+    conn.on("close", () => {
+      if (job !== net.job) return;
+      if (net.me === 1) retryRoom(job);
+      else if (net.key === conn.connectionId) lostRival();
+    });
+  };
+  // まず部屋の番号で待ってみる。もう使われていたら、その人につなぐ
+  const host = new Peer(id, PEER_OPTIONS);
+  net.close = () => host.destroy();
+  host.on("open", () => { if (job === net.job) { net.status = "open"; net.me = 0; } });
+  let current = null;
+  host.on("connection", conn => {
+    if (current?.open && net.key) { conn.on("open", () => { conn.send("full"); setTimeout(() => conn.close(), 500); }); return; }
+    current = conn;
+    open(host, conn);
+  });
+  host.on("error", e => {
+    if (job !== net.job) return;
+    if (e.type !== "unavailable-id") { if (net.status !== "open") net.status = "error"; return; }
+    host.destroy();
+    const guest = new Peer(PEER_OPTIONS);
+    net.close = () => guest.destroy();
+    net.me = 1;
+    guest.on("open", () => open(guest, guest.connect(id, { reliable: true, serialization: "json" })));
+    guest.on("error", () => { if (job === net.job) net.status = "error"; });
+  });
+}
+
+// ============================================================
+//  18. オンライン対戦：ルール
+// ============================================================
+const PVP_ROUND = 60;                                  // 1ラウンドの秒数
+const PVP_WINS = 2;                                    // 何本先取か
+const PVP_DMG = [[5, 7, 18], [8, 9, 14], [4]];         // 対戦用のダメージ（素手・刀・銃）
+const PVP_COLORS = ["#2f86ff", "#ff4b4b"];             // 1P・2Pの色
+const ARENA_W = 860;
+const arenas = [["街", "city"], ["草原", "grass"], ["洞窟", "cave"], ["山岳", "mountain"], ["円い広間", "boss"]].map(([name, theme]) => ({
+  name, theme, ink: "#fff", foe: "#ff4b4b", w: ARENA_W, enemies: [],
+  ground: [[-900, ARENA_W + 1200]], plat: [[130, 300, 150], [580, 300, 150], [360, 215, 140]],
+}));
+
+// 試合の進み方は1P（net.me === 0）が決めて、2Pはそれに合わせる
+// phase: lobby → ready → fight → end → … → over
+const match = {};
+const rival = makeFighter(600, 0, 100);
+const mine = {};                                       // 相手に送る自分の記録
+
+function resetMatch() {
+  Object.assign(match, { phase: "lobby", no: 0, round: 0, score: [0, 0], t: 0, arena: match.arena || 0, win: -1 });
+  Object.assign(mine, { ready: 0, moveId: 0, shots: [], hits: [], id: 0, rid: 0, timer: 0 });
+  resetRival();
+}
+function resetRival() {
+  Object.assign(rival, { x: 600, y: 360, h: 40, hp: 100, goal: null, rid: -1, ready: 0, guard: false, lastMove: null, lastHit: null, lastShot: null, flash: 0 });
+  rival.melee.time = 0; rival.slide.time = 0;
+}
+const rivalHere = () => !!net.raw && performance.now() - net.seen < 12000;
+const roundId = () => match.no * 100 + match.round;
+const canAct = () => game.state === "play" || game.state === "pvp" && match.phase === "fight" && player.hp > 0 && !(player.stun > 0);
+
+// 届いた数字は、おかしな値でもこわれないように範囲をしぼる
+const num = (v, a, b) => clamp(Number(v) || 0, a, b);
+
+function readRival() {
+  const d = net.raw;
+  if (!d || !Array.isArray(d.f)) return;
+  const f = d.f;
+  rival.goal = { x: num(f[0], -50, ARENA_W + 50), y: num(f[1], -400, 500), vx: num(f[2], -900, 900) };
+  rival.vx = rival.goal.vx;
+  rival.dir = f[3] < 0 ? -1 : 1;
+  rival.h = f[4] < 40 ? 24 : 40;
+  rival.weapon = Math.round(num(f[5], 0, 2));
+  rival.hp = num(f[6], 0, 100);
+  rival.onGround = !!f[7];
+  rival.guard = !!f[8];                                // 無敵中か
+  rival.slide.time = f[9] ? 0.1 : 0;
+  rival.rid = num(d.rid, 0, 1e9);
+  rival.ready = num(d.ready, 0, 1e9);
+  if (Array.isArray(d.k)) {                            // 新しい技を出した
+    const [id, w, s] = d.k;
+    if (id !== rival.lastMove && rival.lastMove !== null && combos[w]?.[s]) {
+      const m = rival.melee;
+      m.move = combos[w][s]; m.len = m.time = m.move.len;
+    }
+    rival.lastMove = id;
+  }
+  const fresh = (list, last, use) => {                 // まだ見ていない記録だけ使う
+    if (!Array.isArray(list)) return last;
+    let top = last ?? 0;
+    for (const a of list.slice(-8)) {
+      if (!Array.isArray(a)) continue;
+      const id = num(a[0], 0, 1e9);
+      if (last !== null && id > last) use(a);
+      top = Math.max(top, id);
+    }
+    return top;
+  };
+  rival.lastShot = fresh(d.shots, rival.lastShot, a =>
+    bullets.push({ x: num(a[1], -50, ARENA_W + 50), y: num(a[2], -300, 450), w: 10, h: 4, vx: a[3] < 0 ? -700 : 700, vy: 0, life: 0.9, kind: "bullet", foe: true, color: PVP_COLORS[1 - net.me] }));
+  rival.lastHit = fresh(d.hits, rival.lastHit, a => { if (a[4] === roundId()) takeHit(a[1], a[2], a[3] < 0 ? -1 : 1); });
+
+  if (net.me === 1 && d.g && typeof d.g === "object") {   // 2P：1Pの決めた進み方に合わせる
+    const g = d.g, before = roundId(), old = match.phase, arena = match.arena;
+    if (["lobby", "ready", "fight", "end", "over"].includes(g.phase)) match.phase = g.phase;
+    match.no = num(g.no, 0, 1e6); match.round = num(g.round, 0, 99);
+    match.score = [num(g.score?.[0], 0, 9), num(g.score?.[1], 0, 9)];
+    match.t = num(g.t, 0, 99);
+    match.win = num(g.win, -1, 1);
+    match.arena = Math.round(num(g.arena, 0, arenas.length - 1));
+    if (match.phase !== "lobby" && (before !== roundId() || old === "lobby" || arena !== match.arena)) startRound();
+  }
+}
+
+// 自分の攻撃が相手に当たった
+function rivalHit(weapon, step, dir) {
+  mine.hits = [...mine.hits, [++mine.id, weapon, step, dir, roundId()]].slice(-6);
+  rival.flash = 0.12;
+  hitSound(weapon === 2 ? "bullet" : step === 2 ? "finish" : "melee");
+  spark(mid(rival), rival.y + 16, "#fff", step === 2 ? 14 : 6);
+  if (step === 2) shake = 7;
+}
+const rivalOpen = () => match.phase === "fight" && rivalHere() && rival.hp > 0 && !rival.guard && rival.rid === roundId();
+
+// 相手の攻撃が自分に当たった（ダメージは自分の表で決める）
+function takeHit(weapon, step, dir) {
+  const dmg = PVP_DMG[weapon]?.[step];
+  if (!dmg || match.phase !== "fight" || player.hp <= 0 || player.safe > 0 || player.slide.time > 0) return;
+  player.hp = Math.max(0, player.hp - dmg);
+  player.flash = 0.15;
+  sfx("hurt", 0.8);
+  shake = step === 2 ? 9 : 4;
+  if (weapon === 2) { player.kb = dir * 60; return; }
+  player.stun = step === 2 ? 0.45 : 0.3;
+  player.kb = dir * (step === 2 ? 480 : 90);
+  if (step === 2) player.safe = 1.1;                   // 3段目のあとは少し無敵
+  stopMelee();
+}
+
+function startRound() {
+  loadStage(arenas[match.arena]);
+  game.state = "pvp";
+  player.x = net.me ? ARENA_W - 190 : 160;
+  player.dir = net.me ? -1 : 1;
+  Object.assign(player, { y: 360, hp: 100, safe: 0, stun: 0 });
+  gun.cooldown = 0;
+  mine.rid = roundId();
+  mine.shots = []; mine.hits = [];
+  Object.assign(rival, { x: net.me ? 160 : ARENA_W - 190, y: 360, hp: 100 });
+}
+
+// 1Pだけが動かす
+function hostStep(dt) {
+  const both = mine.ready === match.no + 1 && rival.ready === match.no + 1;
+  match.t = Math.max(0, match.t - dt);
+  if (match.phase === "lobby" || match.phase === "over") {
+    if (both) { match.no++; match.round = 1; match.score = [0, 0]; match.phase = "ready"; match.t = 3; startRound(); }
+  } else if (match.phase === "ready") {
+    if (match.t <= 0) { match.phase = "fight"; match.t = PVP_ROUND; }
+  } else if (match.phase === "fight") {
+    const his = rival.rid === roundId() ? rival.hp : 100;
+    if (player.hp <= 0 || his <= 0 || match.t <= 0) {
+      match.win = player.hp === his ? -1 : player.hp > his ? 0 : 1;   // -1は引き分け（もう1回）
+      if (match.win >= 0) match.score[match.win]++;
+      match.phase = "end"; match.t = 2.6;
+    }
+  } else if (match.phase === "end" && match.t <= 0) {
+    if (Math.max(...match.score) >= PVP_WINS) match.phase = "over";
+    else { match.round++; match.phase = "ready"; match.t = 3; startRound(); }
+  }
+}
+
+// 自分の状態を相手に送る
+function sendState() {
+  if (net.status !== "open") return;
+  const r = Math.round, p = player, m = p.melee;
+  net.send({
+    n: r(performance.now()),
+    f: [r(p.x), r(p.y), r(p.vx), p.dir, p.h, p.weapon, p.hp, p.onGround ? 1 : 0, p.safe > 0 || p.slide.time > 0 ? 1 : 0, p.slide.time > 0 ? 1 : 0],
+    k: [mine.moveId, p.weapon, m.move ? Math.max(0, combos[p.weapon].indexOf(m.move)) : 0],
+    shots: mine.shots, hits: mine.hits, rid: mine.rid, ready: mine.ready,
+    ...(net.me === 0 && { g: { phase: match.phase, no: match.no, round: match.round, score: [...match.score], t: r(match.t * 100) / 100, win: match.win, arena: match.arena } }),
+  });
+}
+// タブが裏に隠れるとゲームは止まるけど、「まだいるよ」だけは送り続ける
+setInterval(() => { if (document.hidden) sendState(); }, 1000);
+
+// ロビーと対戦中、毎コマ呼ばれる
+function pvpStep(dt) {
+  if (net.raw && !rivalHere()) net.me === 1 ? retryRoom(net.job) : lostRival();
+  if (!net.raw && match.phase !== "lobby") {           // 相手が抜けた
+    resetMatch();
+    game.state = "lobby"; game.t = 0;
+    bullets = [];
+  }
+  readRival();
+  if (net.me === 0 && net.raw) hostStep(dt);
+
+  mine.timer -= dt;
+  if (mine.timer <= 0) { mine.timer = 1 / 30; sendState(); }
+  if (game.state !== "pvp") return;
+
+  player.stun -= dt;
+  updatePlayer(dt);
+  // 相手をなめらかに動かす
+  if (rival.goal) {
+    rival.goal.x += rival.goal.vx * dt;
+    const far = Math.abs(rival.goal.x - rival.x) > 170, k = far ? 1 : Math.min(1, dt * 18);
+    rival.x += (rival.goal.x - rival.x) * k;
+    rival.y += (rival.goal.y - rival.y) * k;
+  }
+  rival.melee.time -= dt;
+  rival.flash -= dt;
+}
+
+// ----- ロビーの操作 -----
+addEventListener("pagehide", () => { try { net.close(); } catch {} });   // ページを閉じたら、すぐ相手に伝わるように
+let typed = "";
+let copied = 0;
+function copyURL() {
+  if (isFile) { copied = -4; return; }
+  Promise.resolve().then(() => navigator.clipboard.writeText(roomURL())).then(() => copied = 2, () => copied = -4);
+}
+function pressReady() {
+  if (net.status === "open" && net.raw && (match.phase === "lobby" || match.phase === "over")) mine.ready = match.no + 1;
+}
+function quitOnline() {
+  leaveRoom();
+  resetMatch();
+  try { history.replaceState(null, "", location.pathname + location.search); } catch {}
+  game.state = "menu"; game.t = 0;
+}
+function onlineKey(e) {
+  if (game.state === "menu") {
+    if (left()) menuPick = Math.max(0, menuPick - 1);
+    if (right()) menuPick = Math.min(2, menuPick + 1);
+    if (e.code === "Enter" || e.code === "Space" || e.code === "KeyJ") chooseMenu(menuPick);
+    if (e.code === "Escape") game.state = "title";
+  } else if (game.state === "join") {
+    if (e.code === "Escape") game.state = "menu";
+    else if (e.code === "Backspace") typed = typed.slice(0, -1);
+    else if (/^[a-z0-9]$/i.test(e.key) && typed.length < 5) typed += e.key.toLowerCase();
+    if (e.code === "Enter" && typed.length === 5) openRoom(typed);
+  } else {
+    if (e.code === "Escape") return quitOnline();
+    if (game.state === "lobby") {
+      if (e.code === "KeyC") copyURL();
+      if (net.me === 0 && left())  match.arena = (match.arena + arenas.length - 1) % arenas.length;
+      if (net.me === 0 && right()) match.arena = (match.arena + 1) % arenas.length;
+    }
+    if (e.code === "Enter") net.status === "error" || net.status === "full" ? openRoom(net.code) : pressReady();
+  }
+}
+let menuPick = 0;
+function chooseMenu(i) {
+  if (i === 0) goTo(START_STAGE);
+  if (i === 1) openRoom(newCode());
+  if (i === 2) { typed = ""; game.state = "join"; }
+}
+addEventListener("hashchange", () => { const c = codeFromURL(); if (c && c !== net.code) openRoom(c); });
+
+// ----- 画面 -----
+const menuCard = i => ({ x: VW / 2 - 330 + i * 225, y: 165, w: 210, h: 120 });
+const button = i => ({ x: VW / 2 - 210 + i * 220, y: 358, w: 200, h: 42 });
+function drawCard(c, title, sub, on) {
+  rect(on ? "#c2453a" : "#2b2140", c.x, c.y, c.w, c.h);
+  ctx.strokeStyle = on ? "#ffe9b8" : "#5d4f7a"; ctx.lineWidth = 3; ctx.strokeRect(c.x, c.y, c.w, c.h);
+  serif(title, c.x + c.w / 2, c.y + (sub ? c.h * 0.48 : c.h * 0.66), sub ? 25 : 18, "#fff", "center");
+  if (sub) label(sub, c.x + c.w / 2, c.y + c.h * 0.76, 12, "#e6dcf2", "center");
+}
+function drawMenu() {
+  drawTitleScene();
+  rect("rgba(9,6,20,0.78)", 0, 0, VW, H);
+  serif(tr("モードを選ぶ"), VW / 2, 118, 30, "#fff3e2", "center");
+  [["ストーリー", "全5ステージ"], ["部屋を作る", "オンライン対戦"], ["部屋に入る", "番号を入力"]].forEach(([a, b], i) => drawCard(menuCard(i), tr(a), tr(b), i === menuPick));
+  label("← →  +  Enter", VW / 2, 330, 15, "#d9cfe6", "center");
+}
+function drawJoin() {
+  drawTitleScene();
+  rect("rgba(9,6,20,0.82)", 0, 0, VW, H);
+  serif(tr("部屋の番号を入力"), VW / 2, 130, 28, "#fff3e2", "center");
+  for (let i = 0; i < 5; i++) {
+    const x = VW / 2 - 165 + i * 68;
+    rect("#2b2140", x, 170, 58, 72);
+    ctx.strokeStyle = i === typed.length ? "#ffe9b8" : "#5d4f7a"; ctx.lineWidth = 3; ctx.strokeRect(x, 170, 58, 72);
+    label((typed[i] || "").toUpperCase(), x + 29, 221, 38, "#fff", "center");
+  }
+  label(tr("Enterで入る　Escで戻る"), VW / 2, 290, 15, "#d9cfe6", "center");
+}
+function drawLobby() {
+  drawTitleScene();
+  rect("rgba(9,6,20,0.84)", 0, 0, VW, H);
+  const c = VW / 2, two = !!net.raw;
+  label(tr("部屋の番号"), c, 48, 14, "#d9cfe6", "center");
+  label(net.code.toUpperCase(), c, 92, 44, "#ffe9b8", "center");
+  if (isFile) label(tr("ファイルを直接開いているので、このURLは送れません"), c, 120, 14, "#ff9a90", "center");
+  else label(roomURL(), c, 120, Math.min(14, VW / 48), "#bcd0ff", "center");
+
+  const text = { connecting: "接続中…", full: "この部屋は満員", error: "つながらなかった（Enterでもう一度）", open: two ? "相手が来た！" : "相手を待っています…  URLを送ってね" }[net.status] || "";
+  label(tr(text), c, 156, 17, net.status === "error" || net.status === "full" ? "#ff9a90" : "#fff", "center");
+
+  if (net.status === "open") {
+    for (const i of [0, 1]) {
+      const x = c + (i ? 130 : -130), here = i === net.me || two, ok = (i === net.me ? mine.ready : rival.ready) === match.no + 1;
+      rect("#1d1631", x - 95, 190, 190, 88);
+      ctx.strokeStyle = here ? PVP_COLORS[i] : "#4a3f63"; ctx.lineWidth = 3; ctx.strokeRect(x - 95, 190, 190, 88);
+      label(`${i + 1}P` + (i === net.me ? tr("（自分）") : ""), x, 222, 20, here ? PVP_COLORS[i] : "#6d6188", "center");
+      label(here ? tr(ok ? "準備OK！" : "準備中") : tr("待ち"), x, 254, 15, ok && here ? "#9be34a" : "#d9cfe6", "center");
+    }
+    label("VS", c, 243, 24, "#fff", "center");
+    label((net.me === 0 ? "←  " : "") + tr("場所：") + tr(arenas[match.arena].name) + (net.me === 0 ? "  →" : ""), c, 314, 17, "#ffe08a", "center");
+  }
+  drawCard(button(0), tr(copied > 0 ? "コピーした！" : copied < 0 ? (isFile ? "送れません" : "上のURLを送ってね") : "C：URLをコピー"), "", false);
+  drawCard(button(1), tr("Enter：準備OK"), "", two && mine.ready !== match.no + 1);
+  label(tr("Escでやめる"), c, 428, 12, "#d9cfe6", "center");
+}
+
+function drawPvpHUD() {
+  const c = VW / 2, w = Math.min(300, VW * 0.36);
+  for (const i of [0, 1]) {
+    const hp = i === net.me ? player.hp : rival.hp, x = i ? c + 40 : c - 40 - w;
+    rect("rgba(0,0,0,0.65)", x, 16, w, 18);
+    const fill = (w - 4) * clamp(hp / 100);
+    rect(hp > 30 ? PVP_COLORS[i] : "#ffb03a", i ? x + 2 : x + 2 + (w - 4 - fill), 18, fill, 14);
+    label(`${i + 1}P` + (i === net.me ? tr("（自分）") : ""), i ? x + w : x, 54, 14, PVP_COLORS[i], i ? "right" : "left");
+    for (let k = 0; k < PVP_WINS; k++) oval(match.score[i] > k ? "#ffe08a" : "rgba(0,0,0,0.55)", i ? x + 9 + k * 20 : x + w - 9 - k * 20, 47, 7);
+  }
+  label(String(Math.ceil(match.phase === "fight" ? match.t : match.phase === "ready" ? PVP_ROUND : 0)), c, 38, 26, "#fff", "center");
+  let text = tr(weapons[player.weapon]);
+  if (player.weapon === 2) text += gun.reload > 0 ? tr("　リロード中...") : tr("　弾 ") + gun.ammo + "/" + gun.max;
+  label(text, 14, 438, 15);
+  if (match.phase === "ready") {
+    label("ROUND " + match.round, c, 170, 26, "#ffe08a", "center");
+    label(String(Math.max(1, Math.ceil(match.t))), c, 238, 60, "#fff", "center");
+  }
+  if (match.phase === "fight" && match.t > PVP_ROUND - 0.8) label("FIGHT!", c, 220, 60, "#ffe08a", "center");
+  const won = match.win === net.me;
+  if (match.phase === "end") label(match.win < 0 ? tr("引き分け") : tr(won ? "このラウンドは勝ち！" : "このラウンドは負け…"), c, 210, 38, won ? "#ffe08a" : "#ff9a90", "center");
+  if (match.phase === "over") {
+    rect("rgba(9,6,20,0.55)", 0, 130, VW, 150);
+    label(won ? "YOU WIN!" : "YOU LOSE", c, 200, 54, won ? "#ffe08a" : "#ff8a80", "center");
+    label(tr(mine.ready === match.no + 1 ? "相手を待っています…" : "Enterでもう一回　Escでやめる"), c, 250, 17, "#fff", "center");
+  }
+}
+
+function drawPvpFighters() {
+  const tag = (f, i) => {
+    label(i === net.me ? tr("自分") : `${i + 1}P`, mid(f), f.y - 12, 12, PVP_COLORS[i], "center");
+  };
+  const show = (f, i) => {
+    const down = f.hp <= 0;
+    ctx.save();
+    if (down) { ctx.translate(mid(f), f.y + f.h); ctx.rotate(-f.dir * 1.45); ctx.translate(-mid(f), -f.y - f.h); }   // 倒れる
+    drawFighter(f, f.flash > 0 ? "#fff" : PVP_COLORS[i]);
+    ctx.restore();
+    if (!down) tag(f, i);
+  };
+  if (rivalHere()) { if (rival.guard) ctx.globalAlpha = 0.6; show(rival, 1 - net.me); ctx.globalAlpha = 1; }
+  if (player.safe > 0) ctx.globalAlpha = 0.6;
+  show(player, net.me);
+  ctx.globalAlpha = 1;
+}
+
+// ============================================================
+//  19. ループ
+// ============================================================
+setLang(lang);
+resetMatch();
+if (codeFromURL()) openRoom(codeFromURL());            // 部屋のURLで開いたら、そのまま部屋へ
+let last = performance.now();
+function loop(now) {
+  const dt = clamp((now - last) / 1000, 0, 1 / 30);
+  last = now;
+  update(dt);
+  draw();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</html>
